@@ -1,0 +1,25 @@
+{
+  "name": "mbewu-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Backend for the Mbewu farm app: accounts, Open-Meteo weather, and Mistral-hosted vision and text models for leaf photos and drone imagery.",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "test": "node --disable-warning=ExperimentalWarning test/smoke.js",
+    "set-role": "node --disable-warning=ExperimentalWarning scripts/set-role.js",
+    "test:ui": "node --disable-warning=ExperimentalWarning test/frontend.test.mjs"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^7.1.0"
+  },
+  "devDependencies": {
+    "jsdom": "^30.1.1"
+  }
+}
