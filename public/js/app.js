@@ -11,6 +11,7 @@ function applyTheme(t){
   if(t)document.documentElement.setAttribute('data-theme',t);else document.documentElement.removeAttribute('data-theme');
   const dark=t?t==='dark':prefersDark();
   query('#themeIcon').textContent=dark?'☀️':'🌙';query('#themeLabel').textContent=dark?'Light':'Dark';
+  query('#dealerMap').classList.toggle('map-dark',dark);
 }
 let theme=store.get('theme',null);applyTheme(theme);
 query('#themeBtn').onclick=()=>{
@@ -27,7 +28,8 @@ const state={
   packs:{}
 };
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const API={ai:false,models:null,wx:null,user:null,usage:null,signup:{open:true,inviteRequired:false},loc:{lat:-15.39,lon:28.32,name:'Lusaka'}};
+const API={ai:false,models:null,wx:null,user:null,usage:null,signup:{open:true,inviteRequired:false},loc:{lat:-15.39,lon:28.32,name:'Lusaka'},
+  map:{tileUrl:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',attribution:'Tiles &copy; Esri'}};
 const SAMPLE_FIELDS=JSON.parse(JSON.stringify(state.fields)),J={'Content-Type':'application/json'};
 async function api(path,opt={}){
   const r=await fetch(path,{...opt,headers:{'X-Requested-With':'mbewu',...(opt.headers||{})},credentials:'same-origin'}),j=await r.json().catch(()=>({}));
@@ -47,7 +49,7 @@ function updatePestBanner(){
   query('#pestBanner').innerHTML=API.ai?`<b>Live AI.</b> Photos you add are shrunk on your device, then sent to this app's server and analysed by ${esc(API.models.vision)} (image) and ${esc(API.models.text)} (advice).${API.user?'':' <b>Sign in</b> to use it.'} The five sample leaves are illustrations and still use demo results.`:`<b>Demo mode.</b> The AI backend is not configured, so results are simulated from a fixed set of five examples. Your photo stays in this browser and is not analyzed.`;
 }
 async function initApi(){
-  try{const h=await api('/api/health');API.ai=!!h.ai;API.models=h.models;API.signup=h.signup||API.signup}catch(e){API.ai=false;API.models={vision:'n/a',text:'n/a'}}
+  try{const h=await api('/api/health');API.ai=!!h.ai;API.models=h.models;API.signup=h.signup||API.signup;if(h.map)API.map=h.map}catch(e){API.ai=false;API.models={vision:'n/a',text:'n/a'}}
   updatePestBanner();loadWeather();
   try{const m=await api('/api/auth/me');if(m.user)await afterAuth(m)}catch(e){}
   renderAcctBtn();
@@ -140,16 +142,35 @@ function dealerCard(d){
   const products=d.products?.length?`<div class="chips">${d.products.map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div>`:'<p>Product range not listed.</p>';
   return `<article class="dealer-card${selected}" data-dealer-card="${esc(d.id)}"><h3>${esc(d.name)}</h3><p>${esc(d.address)} · ${d.distanceKm.toFixed(1)} km away</p><p>${esc(d.hours||'Opening hours not listed')}</p>${products}<div class="toolbar">${dealerActions(d)}</div>${d.demo?'<p class="small muted">Directory placeholder. Add a participating dealer to the server directory before publishing.</p>':''}</article>`;
 }
+let dmap=null,dLayer=null,dTileUrl=null,dMarkers={},dUserMarker=null;
+function dealerIcon(label,cls){
+  return L.divIcon({className:'',html:`<div class="dealer-pin-icon${cls?' '+cls:''}">${esc(label)}</div>`,iconSize:[28,28],iconAnchor:[14,14],popupAnchor:[0,-16]});
+}
+function ensureDealerMap(){
+  if(dmap){if(dTileUrl!==API.map.tileUrl){dTileUrl=API.map.tileUrl;dLayer.setUrl(dTileUrl)}return dmap}
+  dmap=L.map('dealerMap',{scrollWheelZoom:false}).setView([API.loc.lat,API.loc.lon],9);
+  dTileUrl=API.map.tileUrl;
+  dLayer=L.tileLayer(dTileUrl,{attribution:API.map.attribution,maxZoom:19}).addTo(dmap);
+  query('#dealerMap').classList.toggle('map-dark',theme?theme==='dark':prefersDark());
+  return dmap;
+}
 function renderDealerMap(){
-  const svg=query('#dealerMap'),ds=DEALER_UI.items,loc=DEALER_UI.location||API.loc;
-  if(!ds.length){svg.innerHTML='<rect width="800" height="430" fill="var(--soft)"/><text x="400" y="210" text-anchor="middle" style="fill:var(--muted);font:16px var(--fb)">No partner agrodealers found in this radius.</text>';return}
-  const all=[{lat:loc.lat,lon:loc.lon},...ds],minLat=Math.min(...all.map(x=>x.lat)),maxLat=Math.max(...all.map(x=>x.lat)),minLon=Math.min(...all.map(x=>x.lon)),maxLon=Math.max(...all.map(x=>x.lon));
-  const dLat=Math.max(.08,maxLat-minLat),dLon=Math.max(.08,maxLon-minLon),pad=.16;
-  const point=(lat,lon)=>[70+(lon-(minLon-dLon*pad))/(dLon*(1+2*pad))*660,365-(lat-(minLat-dLat*pad))/(dLat*(1+2*pad))*300];
-  let s='<rect width="800" height="430" fill="var(--soft)"/><path d="M0 90H800M0 190H800M0 290H800M160 0V430M320 0V430M480 0V430M640 0V430" style="stroke:var(--line);stroke-width:1;opacity:.7"/><text x="24" y="30" style="fill:var(--muted);font:700 14px var(--fb)">Approximate partner locations</text>';
-  const [ux,uy]=point(loc.lat,loc.lon);s+=`<circle cx="${ux}" cy="${uy}" r="11" style="fill:var(--water);stroke:var(--panel);stroke-width:4"/><text x="${ux+15}" y="${uy+5}" style="fill:var(--ink);font:700 13px var(--fb)">You</text>`;
-  ds.forEach((d,i)=>{const [x,y]=point(d.lat,d.lon),sel=DEALER_UI.selected===d.id?' selected':'';s+=`<g class="dealer-pin${sel}" data-dealer="${esc(d.id)}" tabindex="0" role="button" aria-label="${esc(d.name)}"><title>${esc(d.name)}</title><circle cx="${x}" cy="${y}" r="14" style="fill:var(--maize);stroke:var(--panel);stroke-width:4"/><text x="${x}" y="${y+5}" text-anchor="middle" style="fill:var(--ink);font:700 13px var(--fb)">${i+1}</text><text x="${x+19}" y="${y+5}" style="fill:var(--ink);font:500 13px var(--fb)">${esc(d.name)}</text></g>`});
-  svg.innerHTML=s;
+  const ds=DEALER_UI.items,loc=DEALER_UI.location||API.loc,map=ensureDealerMap();
+  map.invalidateSize();
+  Object.values(dMarkers).forEach(m=>map.removeLayer(m));dMarkers={};
+  if(dUserMarker)map.removeLayer(dUserMarker);
+  dUserMarker=L.marker([loc.lat,loc.lon],{icon:dealerIcon('','you'),zIndexOffset:1000}).addTo(map).bindPopup('<b>You</b>');
+  if(!ds.length){map.setView([loc.lat,loc.lon],9);return}
+  const bounds=L.latLngBounds([[loc.lat,loc.lon]]);
+  ds.forEach((d,i)=>{
+    const selected=DEALER_UI.selected===d.id;
+    const m=L.marker([d.lat,d.lon],{icon:dealerIcon(i+1,selected?'selected':'')})
+      .addTo(map).bindPopup(`<b>${esc(d.name)}</b><br>${esc(d.address)} · ${d.distanceKm.toFixed(1)} km away`);
+    m.on('click',()=>{DEALER_UI.selected=d.id;renderDealers();query(`[data-dealer-card="${CSS.escape(d.id)}"]`)?.scrollIntoView({block:'nearest'})});
+    dMarkers[d.id]=m;bounds.extend([d.lat,d.lon]);
+    if(selected)m.openPopup();
+  });
+  map.fitBounds(bounds.pad(0.25),{maxZoom:13});
 }
 function renderDealers(){
   const list=query('#dealerList');
@@ -163,8 +184,7 @@ async function loadDealers(){
   catch(e){query('#dealerList').innerHTML=`<div class="dealer-empty">Could not load the partner directory. ${esc(e.message)}</div>`}
 }
 query('#dealerRadius').onchange=loadDealers;
-query('#dealerMap').addEventListener('click',e=>{const pin=e.target.closest('[data-dealer]');if(!pin)return;DEALER_UI.selected=pin.dataset.dealer;renderDealers();document.querySelector(`[data-dealer-card="${CSS.escape(DEALER_UI.selected)}"]`)?.scrollIntoView({block:'nearest'})});
-query('#dealerList').addEventListener('click',e=>{const card=e.target.closest('[data-dealer-card]');if(card&&!e.target.closest('a')){DEALER_UI.selected=card.dataset.dealer;renderDealers()}});
+query('#dealerList').addEventListener('click',e=>{const card=e.target.closest('[data-dealer-card]');if(card&&!e.target.closest('a')){DEALER_UI.selected=card.dataset.dealerCard;renderDealers()}});
 query('#dealerLocate').onclick=()=>{if(!navigator.geolocation){toast('Location is not available in this browser.');return}navigator.geolocation.getCurrentPosition(p=>{API.loc={lat:+p.coords.latitude.toFixed(4),lon:+p.coords.longitude.toFixed(4),name:'your location'};loadDealers();toast('Partner search updated for your location')},()=>toast('Location permission was not granted. Showing Lusaka.'),{timeout:10000})};
 
 /* ---------- 2 map ---------- */

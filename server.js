@@ -24,6 +24,13 @@ const CFG = {
   allowSignup: env.ALLOW_SIGNUP !== '0',
   inviteCode: env.INVITE_CODE || '',
   timeoutMs: 45_000,
+  // Default is Esri's free World Street Map basemap, which permits embedding in apps without a key.
+  // The OpenStreetMap.org tile servers (tile.openstreetmap.org) are for light evaluation only and
+  // actively block apps that embed them directly - see https://operations.osmfoundation.org/policies/tiles/.
+  // For higher traffic, get a free key from MapTiler, Stadia Maps or Thunderforest and point these at it.
+  mapTileUrl: env.MAP_TILE_URL || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+  mapTileAttribution: env.MAP_TILE_ATTRIBUTION || 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, FAO, NOAA, USGS, and the GIS community',
+  mapTileCspHost: env.MAP_TILE_CSP_HOST || 'https://server.arcgisonline.com',
 };
 const aiEnabled = Boolean(CFG.mistralKey) || env.AI_ALLOW_NO_KEY === '1';
 
@@ -108,9 +115,9 @@ app.use(helmet({
     directives: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'", 'https://cdnjs.cloudflare.com'],
-      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdnjs.cloudflare.com'],
       fontSrc: ['https://fonts.gstatic.com'],
-      imgSrc: ["'self'", 'data:', 'blob:'],
+      imgSrc: ["'self'", 'data:', 'blob:', CFG.mapTileCspHost],
       mediaSrc: ["'self'", 'blob:'],
       connectSrc: ["'self'"],
       formAction: ["'self'"],
@@ -145,6 +152,7 @@ app.get('/api/health', (_req, res) => {
     ok: true, ai: aiEnabled, weather: 'open-meteo',
     models: { vision: CFG.visionModel, text: CFG.textModel },
     signup: { open: CFG.allowSignup, inviteRequired: Boolean(CFG.inviteCode) },
+    map: { tileUrl: CFG.mapTileUrl, attribution: CFG.mapTileAttribution },
   });
 });
 
