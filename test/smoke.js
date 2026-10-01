@@ -72,6 +72,8 @@ let r = await anon.get('/api/health');
 assert.equal(r.status, 200); assert.equal(r.json.signup.open, true); assert.equal(r.json.signup.inviteRequired, false); ok('health reports sign-up status');
 r = await anon.get('/api/weather?lat=-15.39&lon=28.32');
 assert.equal(r.status, 200); assert.equal(r.json.days.length, 7); assert.equal(r.json.soilMoisturePct, 12); ok('weather works without an account');
+r = await anon.get('/api/dealers?lat=-15.4167&lon=28.2833&radiusKm=100');
+assert.equal(r.status, 200); assert.ok(r.json.dealers.length >= 3); assert.ok(r.json.dealers[0].distanceKm <= r.json.dealers[1].distanceKm); assert.match(r.json.dealers[0].directionsUrl, /openstreetmap\.org/); ok('nearby agrodealers return sorted distances and directions');
 r = await anon.get('/api/auth/me'); assert.equal(r.json.user, null); ok('me is null when signed out');
 
 /* --- auth gate and CSRF --- */

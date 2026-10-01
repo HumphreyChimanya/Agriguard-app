@@ -7,6 +7,7 @@ Node server that serves the Mbewu front end and adds:
 - **Leaf photo diagnosis:** a vision model reads the photo, a text model writes advice in English, Swahili, Nyanja or Bemba.
 - **Drone imagery:** upload a field photo, a video, or a close-up. Includes a first-use onboarding and flight checklist.
 - **Assistant:** `/api/chat` for the multilingual agronomy assistant.
+- **Agrodealers:** `/api/dealers` shows participating partners near the farmer, with distance, products, contact actions and OpenStreetMap directions.
 
 Without an account, visitors can still use the sample leaves, the field map, the planner and built-in answers. AI features, drone analysis and saved data need an account. If `MISTRAL_API_KEY` is empty the AI features fall back to demo content.
 
@@ -27,6 +28,12 @@ Promote a user so they get higher daily limits (extension officer 3x, admin 5x):
 ```bash
 npm run set-role -- someone@example.com extension_officer
 ```
+
+## Add participating agrodealers
+
+Set `AGRODEALERS_JSON` in `.env` to a JSON array of partners. Each record needs `id`, `name`, `address`, `lat`, `lon`, and may include `phone`, `whatsapp`, `email`, `products`, and `hours`. Use accurate store coordinates and international phone formats. Restart the server after changing the directory. The app shows only these configured partners and links directions through OpenStreetMap.
+
+Do not publish placeholder contacts as real businesses. Confirm each dealer has agreed to participate, has current product availability, and understands that the farmer must follow the product label and local agricultural guidance.
 
 ## How the drone feature works
 
@@ -72,7 +79,9 @@ server.js        Express app: accounts, fields, history, weather, diagnose, dron
 auth.js          Password hashing, sessions, CSRF guard, login throttling
 db.js            SQLite schema
 quota.js         Daily limits and refunds
-public/index.html  The front end (single file)
+public/index.html  Frontend markup and external asset links
+public/css/app.css  Frontend styles and animations
+public/js/app.js    Frontend behavior and API integration
 scripts/set-role.js  Promote a user
 test/            smoke.js (backend), frontend.test.mjs (front end)
 ```

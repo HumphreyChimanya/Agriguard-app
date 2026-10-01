@@ -19,9 +19,12 @@ await new Promise(r=>mock.listen(0,r));const mp=mock.address().port;
 Object.assign(process.env,{DATA_DIR:fs.mkdtempSync(path.join(os.tmpdir(),'fe-')),WEATHER_BASE_URL:`http://127.0.0.1:${mp}/v1`,MISTRAL_BASE_URL:`http://127.0.0.1:${mp}/m`,MISTRAL_API_KEY:'k'});
 const {app}=await import('../server.js');
 const srv=app.listen(0);await new Promise(r=>srv.on('listening',r));const base=`http://127.0.0.1:${srv.address().port}/`;
-const html=fs.readFileSync(path.join(import.meta.dirname,'..','public','index.html'),'utf8').replace(/<script src[^>]*><\/script>/,'');
+const appJs=fs.readFileSync(path.join(import.meta.dirname,'..','public','js','app.js'),'utf8');
+const html=fs.readFileSync(path.join(import.meta.dirname,'..','public','index.html'),'utf8')
+	.replace(/<script[^>]*src="[^"]*"[^>]*><\/script>/g,'')
+	.replace('</body>',`<script>${appJs}</script></body>`);
 const errs=[];let jar='';
-const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:base,beforeParse(w){
+const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'about:blank',beforeParse(w){
  w.addEventListener('error',e=>errs.push(e.message));w.scrollTo=()=>{};
  w.fetch=async(u,o={})=>{const h={...(o.headers||{})};if(jar)h.Cookie=jar;const r=await fetch(new URL(u,base),{...o,headers:h});for(const c of (r.headers.getSetCookie?.()||[])){const kv=c.split(';')[0];if(kv.startsWith('mbewu_sid='))jar=kv.endsWith('=')?'':kv}return r};
  w.URL.createObjectURL=()=>'blob:x';w.URL.revokeObjectURL=()=>{};

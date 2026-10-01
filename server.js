@@ -44,6 +44,27 @@ function parseJSON(s) {
 const clamp01 = (n) => Math.max(0, Math.min(1, Number(n) || 0));
 const cleanStr = (s, max = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const cleanList = (a, n, max) => (Array.isArray(a) ? a : []).slice(0, n).map((x) => cleanStr(x, max)).filter(Boolean);
+const DEFAULT_DEALERS = [
+  { id: 'demo-lusaka', name: 'Partner agrodealer - Lusaka', address: 'Lusaka', lat: -15.4167, lon: 28.2833, phone: '', whatsapp: '', email: '', products: ['Seed', 'Fertiliser', 'Crop protection'], hours: 'Confirm opening hours', demo: true },
+  { id: 'demo-chongwe', name: 'Partner agrodealer - Chongwe', address: 'Chongwe', lat: -15.3292, lon: 28.6820, phone: '', whatsapp: '', email: '', products: ['Seed', 'Fertiliser', 'Crop protection'], hours: 'Confirm opening hours', demo: true },
+  { id: 'demo-kafue', name: 'Partner agrodealer - Kafue', address: 'Kafue', lat: -15.7691, lon: 28.1814, phone: '', whatsapp: '', email: '', products: ['Seed', 'Fertiliser', 'Crop protection'], hours: 'Confirm opening hours', demo: true },
+];
+function loadDealers() {
+  if (!env.AGRODEALERS_JSON) return DEFAULT_DEALERS;
+  try {
+    const rows = JSON.parse(env.AGRODEALERS_JSON);
+    if (!Array.isArray(rows)) throw new Error('AGRODEALERS_JSON must be an array');
+    return rows.map((d, i) => ({
+      id: cleanStr(d.id || `dealer-${i + 1}`, 80), name: cleanStr(d.name, 120), address: cleanStr(d.address, 180),
+      lat: Number(d.lat), lon: Number(d.lon), phone: cleanStr(d.phone, 40), whatsapp: cleanStr(d.whatsapp, 40),
+      email: cleanStr(d.email, 160), products: cleanList(d.products, 8, 60), hours: cleanStr(d.hours, 120), demo: false,
+    })).filter((d) => d.name && Number.isFinite(d.lat) && Number.isFinite(d.lon) && Math.abs(d.lat) <= 90 && Math.abs(d.lon) <= 180);
+  } catch (e) {
+    console.error('[dealers] invalid AGRODEALERS_JSON:', e.message);
+    return DEFAULT_DEALERS;
+  }
+}
+const DEALERS = loadDealers();
 const now = () => new Date().toISOString();
 const h = (fn) => (req, res) => fn(req, res).catch((e) => sendError(res, e));
 
@@ -86,7 +107,7 @@ app.use(helmet({
     useDefaults: false,
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdnjs.cloudflare.com'],
+      scriptSrc: ["'self'", 'https://cdnjs.cloudflare.com'],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ['https://fonts.gstatic.com'],
       imgSrc: ["'self'", 'data:', 'blob:'],
@@ -125,6 +146,27 @@ app.get('/api/health', (_req, res) => {
     models: { vision: CFG.visionModel, text: CFG.textModel },
     signup: { open: CFG.allowSignup, inviteRequired: Boolean(CFG.inviteCode) },
   });
+});
+
+/* ---------- agrodealer partners ---------- */
+const dealerDistanceKm = (lat1, lon1, lat2, lon2) => {
+  const rad = Math.PI / 180, a = Math.sin((lat2 - lat1) * rad / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lon2 - lon1) * rad / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+app.get('/api/dealers', weatherLimit, (req, res) => {
+  const lat = req.query.lat === undefined ? -15.4167 : Number(req.query.lat);
+  const lon = req.query.lon === undefined ? 28.2833 : Number(req.query.lon);
+  const radiusKm = req.query.radiusKm === undefined ? 100 : Math.max(1, Math.min(250, Number(req.query.radiusKm)));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !Number.isFinite(radiusKm)) {
+    return res.status(400).json({ error: 'lat, lon and radiusKm must be valid.' });
+  }
+  const dealers = DEALERS.map((d) => ({
+    id: d.id, name: d.name, address: d.address, lat: d.lat, lon: d.lon, phone: d.phone, whatsapp: d.whatsapp,
+    email: d.email, products: d.products, hours: d.hours, demo: d.demo,
+    distanceKm: Math.round(dealerDistanceKm(lat, lon, d.lat, d.lon) * 10) / 10,
+    directionsUrl: `https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=15/${d.lat}/${d.lon}`,
+  })).filter((d) => d.distanceKm <= radiusKm).sort((a, b) => a.distanceKm - b.distanceKm);
+  res.json({ source: 'Mbewu partner directory', location: { lat, lon }, radiusKm, dealers });
 });
 
 /* ---------- accounts ---------- */
