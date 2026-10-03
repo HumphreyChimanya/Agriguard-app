@@ -75,7 +75,9 @@ Do not publish placeholder contacts as real businesses. Confirm each dealer has 
 
 **What it cannot do:** from 30 m or more the AI cannot see pests or leaf spots. It can only flag areas worth walking to. The app says so in the onboarding, in the prompts and in every result. It does not name a pest or disease from altitude.
 
-**Not built:** live drone feeds or flight control (that needs the drone maker's own SDK), stitching photos into a field map, GPS tagging of findings, and multispectral or NDVI analysis.
+**Geotagging:** if the uploaded photo carries GPS EXIF data (most drones write this; it's read entirely in the browser, never sent to the server), field photo and close-up results show a real map of the field's location, with each zone colour-coded by condition (healthy, patchy yellowing, wilting, pest/disease pattern, etc. - see the legend shown with every result). Per-zone positions on that map are an estimate from the photo's GPS point, the flight height you select and an assumed ~70° camera angle of view, not a survey - treat them as approximate. Without a flight height, only the single capture point is shown. Without GPS data in the photo at all (many phones and privacy-conscious drones omit it), results still work, just without a map. Video frames never carry location data, so video mode has no map.
+
+**Not built:** live drone feeds or flight control (that needs the drone maker's own SDK), stitching photos into a field map, and multispectral or NDVI analysis.
 
 ## Accounts: what is and is not covered
 

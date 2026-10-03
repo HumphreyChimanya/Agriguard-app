@@ -709,6 +709,79 @@ function updateCost(){
   query('#dCost').textContent=msg;query('#dRun').disabled=D.busy||low;
 }
 async function pool(n,items,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{while(i<items.length){const k=i++;await fn(items[k],k)}}))}
+/* ---------- EXIF GPS extraction (client-side only; coordinates never reach the server) ---------- */
+function readIFD(view,tiffStart,ifdOffset,little){
+  const g16=o=>view.getUint16(o,little),g32=o=>view.getUint32(o,little);
+  const count=g16(ifdOffset),out={},sizeOf={1:1,2:1,3:2,4:4,5:8,7:1,9:4,10:8};
+  for(let i=0;i<count;i++){
+    const entry=ifdOffset+2+i*12,tag=g16(entry),type=g16(entry+2),num=g32(entry+4),valField=entry+8;
+    const total=(sizeOf[type]||1)*num,dataOffset=total<=4?valField:tiffStart+g32(valField);
+    try{
+      if(type===2){let s='';for(let k=0;k<num-1;k++)s+=String.fromCharCode(view.getUint8(dataOffset+k));out[tag]=s}
+      else if(type===5){const vals=[];for(let k=0;k<num;k++){const n=g32(dataOffset+k*8),d=g32(dataOffset+k*8+4);vals.push(d?n/d:0)}out[tag]=num===1?vals[0]:vals}
+      else if(type===3)out[tag]=g16(dataOffset);
+      else if(type===4)out[tag]=g32(dataOffset);
+    }catch(e){/* malformed tag, skip it */}
+  }
+  return out;
+}
+function parseTIFFForGPS(view,tiffStart){
+  const little=view.getUint16(tiffStart)===0x4949;
+  const ifd0=readIFD(view,tiffStart,tiffStart+view.getUint32(tiffStart+4,little),little);
+  const gpsOffset=ifd0[0x8825];if(gpsOffset==null)return null;
+  const gps=readIFD(view,tiffStart,tiffStart+gpsOffset,little);
+  const latRef=gps[1],lat=gps[2],lonRef=gps[3],lon=gps[4];
+  if(!Array.isArray(lat)||!Array.isArray(lon))return null;
+  const toDeg=a=>a[0]+a[1]/60+a[2]/3600;
+  let latitude=toDeg(lat),longitude=toDeg(lon);
+  if(latRef==='S')latitude=-latitude;if(lonRef==='W')longitude=-longitude;
+  if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||(latitude===0&&longitude===0))return null;
+  return{lat:latitude,lon:longitude,heading:typeof gps[17]==='number'?gps[17]:null};
+}
+function readExifGPS(buf){
+  try{
+    const view=new DataView(buf);
+    if(view.getUint16(0)!==0xFFD8)return null; // not a JPEG
+    let offset=2;
+    while(offset+4<=view.byteLength){
+      if(view.getUint8(offset)!==0xFF)break;
+      const marker=view.getUint8(offset+1);
+      if(marker===0xD8||marker===0xD9||(marker>=0xD0&&marker<=0xD7)){offset+=2;continue}
+      if(marker===0xDA)break; // start of scan: image data follows, EXIF is always before this
+      const size=view.getUint16(offset+2);
+      if(marker===0xE1){
+        const start=offset+4;
+        if(view.getUint32(start)===0x45786966&&view.getUint16(start+4)===0x0000)return parseTIFFForGPS(view,start+6);
+      }
+      offset+=2+size;
+    }
+  }catch(e){/* truncated or malformed file; treat as no GPS data */}
+  return null;
+}
+async function extractGPS(file){
+  try{return readExifGPS(await file.slice(0,262144).arrayBuffer())}catch(e){return null}
+}
+
+/* ---------- drone condition colours ---------- */
+const CONDITION_COLOR={
+  'healthy':'#2E6B46','patchy yellowing':'#D9A21F','wilting or water stress':'#2C6E91',
+  'possible pest or disease pattern':'#B3261E','lodging or storm damage':'#7B3F9E',
+  'bare patches':'#8A5A2E','weed pressure':'#6B7A1E','unclear':'#707070',
+};
+const conditionColor=c=>CONDITION_COLOR[c]||CONDITION_COLOR.unclear;
+const hexToRgb=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+// Hue identifies the condition; opacity/strength reflects severity, so "what" and "how bad" both read at a glance.
+function conditionCellStyle(z){
+  const[r,g,b]=hexToRgb(conditionColor(z.condition)),strength=z.condition==='healthy'?.28:.35+z.severity*.21;
+  return`background:rgba(${r},${g},${b},${strength})`;
+}
+function cropFootprintM(altM){const fovHalf=35*Math.PI/180;return 2*altM*Math.tan(fovHalf)} // ~70 deg horizontal FOV, a typical consumer drone camera
+function zoneLatLon(base,offXm,offYm){ // offX east(+)/west(-) m, offY north(+)/south(-) m, from photo centre
+  const heading=(base.heading||0)*Math.PI/180,cos=Math.cos(heading),sin=Math.sin(heading);
+  const east=offXm*cos+offYm*sin,north=-offXm*sin+offYm*cos;
+  const dLat=north/111320,dLon=east/(111320*Math.cos(base.lat*Math.PI/180));
+  return{lat:base.lat+dLat,lon:base.lon+dLon};
+}
 function cropToJpeg(bmp,sx,sy,sw,sh,max=768,q=.82){const s=Math.min(1,max/Math.max(sw,sh)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(sw*s));c.height=Math.max(1,Math.round(sh*s));c.getContext('2d').drawImage(bmp,sx,sy,sw,sh,0,0,c.width,c.height);return c.toDataURL('image/jpeg',q)}
 async function grabFrames(file,count){
   const url=URL.createObjectURL(file),v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=url;
@@ -730,18 +803,45 @@ const planHtml=s=>{
   const pz=(s.priority_zones||[]).map(p=>`<li><b>${esc(p.zone)}</b> ${esc(p.what_to_check)}</li>`).join(''),pl=(s.scouting_plan||[]).map(x=>`<li>${esc(x)}</li>`).join('');
   return `${pz?`<h3>Where to look first</h3><ul style="padding-left:20px;margin:4px 0">${pz}</ul>`:''}${pl?`<h3>Scouting plan</h3><ol class="tx">${pl}</ol>`:''}<p class="small muted">${esc(s.limitations||'Aerial images can flag patterns but cannot name the cause. Confirm on the ground.')} Confirm with an extension officer before spraying.</p>`;
 };
-function gridHtml(s,preview,g,failed,stopped){
+const CONDITION_LABEL={'healthy':'Healthy','patchy yellowing':'Patchy yellowing','wilting or water stress':'Wilting or water stress','possible pest or disease pattern':'Possible pest or disease','lodging or storm damage':'Lodging or storm damage','bare patches':'Bare patches','weed pressure':'Weed pressure','unclear':'Unclear'};
+const conditionLegend=()=>`<div class="legend">${Object.entries(CONDITION_LABEL).map(([k,v])=>`<span><i style="background:${conditionColor(k)}"></i>${esc(v)}</span>`).join('')}<span><i style="background:#555"></i>Not analysed</span></div>`;
+function gridHtml(s,preview,g,failed,stopped,geo){
   const by={};s.zones.forEach(z=>by[z.zone]=z);let cells='';
   for(let r=0;r<g;r++)for(let c=0;c<g;c++){const L=String.fromCharCode(65+c)+(r+1),z=by[L];
-    cells+=z?`<button class="cell s${z.severity}" data-z="${L}" aria-label="${L}: ${esc(z.condition)}, ${SEV[z.severity].toLowerCase()}"><b>${L}</b><span>${z.severity||''}</span></button>`:`<button class="cell na" data-z="${L}" aria-label="${L}: not analysed"><b>${L}</b><span>?</span></button>`}
+    cells+=z?`<button class="cell" style="${conditionCellStyle(z)}" data-z="${L}" aria-label="${L}: ${esc(z.condition)}, ${SEV[z.severity].toLowerCase()}"><b>${L}</b><span>${z.severity||''}</span></button>`:`<button class="cell na" data-z="${L}" aria-label="${L}: not analysed"><b>${L}</b><span>?</span></button>`}
   const n=s.counts.flagged;
   return `<h2>Field overview</h2><p><b>${n} of ${s.counts.total}</b> zones flagged${s.counts.unclear?`, ${s.counts.unclear} unclear or low quality`:''}.</p>${s.summary.overview?`<p>${esc(s.summary.overview)}</p>`:''}
   <div class="droneimg"><img src="${preview}" alt="Your drone photo with a ${g} by ${g} grid of zones"><div class="gridov" style="grid-template-columns:repeat(${g},1fr);grid-template-rows:repeat(${g},1fr)">${cells}</div></div>
-  <div class="legend"><span><i style="background:#D9A21F"></i>1 Mild</span><span><i style="background:#D9691F"></i>2 Moderate</span><span><i style="background:#B3261E"></i>3 Severe</span><span><i style="background:#555"></i>? Not analysed</span></div>
+  ${conditionLegend()}
   <p class="cellnote" id="cellNote">Select a zone to see what the AI noticed.</p>
   ${failed?`<p class="note">${failed} zone${failed>1?'s were':' was'} not analysed${stopped?' because a limit was reached':''}.</p>`:''}
   ${n?'':'<p>No zones were flagged. That does not guarantee the field is healthy. Problems that are not visible from the air can still be present.</p>'}${planHtml(s.summary)}
+  ${geoSectionHtml(geo)}
   <p class="small muted">Saved to your history. Analysed by ${esc(s.models.vision)} and ${esc(s.models.text)}. AI estimate from a photo, it can be wrong.</p>`;
+}
+function geoSectionHtml(geo){
+  if(!geo)return'<p class="note">This photo has no location data, so it cannot be placed on a map. Most phones and drones can save location with each photo; check that setting if you\'d like this.</p>';
+  if(!geo.perZone)return`<div class="panel" style="margin-top:14px"><h3>Flight location</h3><div id="dGeoMap" class="dealer-map" style="height:300px"></div><p class="small muted" style="margin-top:8px">This photo is geotagged, but the flight height was not set, so only the capture point is shown, not individual zones.</p></div>`;
+  return`<div class="panel" style="margin-top:14px"><h3>Field location</h3><div id="dGeoMap" class="dealer-map"></div><p class="small muted" style="margin-top:8px">Zone positions are estimated from the photo's GPS tag, flight height and a typical camera angle of view, so treat them as approximate, not survey-accurate.</p></div>`;
+}
+function renderGeoMap(geo,zones){
+  const el=query('#dGeoMap');if(!el||typeof L==='undefined')return;
+  const map=L.map(el,{scrollWheelZoom:false});
+  L.tileLayer(API.map.tileUrl,{attribution:API.map.attribution,maxZoom:19}).addTo(map);
+  el.classList.toggle('map-dark',theme?theme==='dark':prefersDark());
+  if(!geo.perZone||!zones){
+    map.setView([geo.base.lat,geo.base.lon],18);
+    L.marker([geo.base.lat,geo.base.lon]).addTo(map).bindPopup('<b>Flight location</b>').openPopup();
+    return;
+  }
+  const bounds=[];
+  zones.forEach(z=>{
+    if(!z.latLon)return;
+    L.circleMarker([z.latLon.lat,z.latLon.lon],{radius:10,color:'#14291f',weight:2,fillColor:conditionColor(z.condition),fillOpacity:.9}).addTo(map)
+      .bindPopup(`<b>${esc(z.zone)}</b><br>${esc(CONDITION_LABEL[z.condition]||z.condition)}${z.severity?` · severity ${z.severity}`:''}`);
+    bounds.push([z.latLon.lat,z.latLon.lon]);
+  });
+  if(bounds.length)map.fitBounds(bounds,{padding:[30,30],maxZoom:19});else map.setView([geo.base.lat,geo.base.lon],18);
 }
 function bindCells(s){
   const by={};s.zones.forEach(z=>by[z.zone]=z);
@@ -749,10 +849,11 @@ function bindCells(s){
 }
 async function runOverview(f,crop,alt,fieldId){
   const g=+query('#dGrid').value,prog=query('#dProg'),res=query('#dResult');
+  const gps=await extractGPS(f);
   let bmp;try{bmp=await createImageBitmap(f)}catch(e){throw new Error('This image format cannot be read by your browser. Use a JPEG or PNG photo.')}
-  const tw=bmp.width/g,th=bmp.height/g,jobs=[];
+  const imgW=bmp.width,imgH=bmp.height,tw=imgW/g,th=imgH/g,jobs=[];
   for(let r=0;r<g;r++)for(let c=0;c<g;c++)jobs.push({r,c,image:cropToJpeg(bmp,Math.round(c*tw),Math.round(r*th),Math.round(tw),Math.round(th))});
-  const preview=cropToJpeg(bmp,0,0,bmp.width,bmp.height,900,.8);if(bmp.close)bmp.close();
+  const preview=cropToJpeg(bmp,0,0,imgW,imgH,900,.8);if(bmp.close)bmp.close();
   let done=0,stop=null;const ok=[];
   await pool(3,jobs,async j=>{
     if(stop)return;
@@ -763,7 +864,21 @@ async function runOverview(f,crop,alt,fieldId){
   if(!ok.length)throw stop||new Error('No zones could be analysed. Check your connection and try again.');
   prog.textContent='Writing your scouting summary…';
   const s=await api('/api/drone/summary',{method:'POST',headers:J,body:JSON.stringify({mode:'grid',rows:g,cols:g,items:ok,crop,altitudeM:alt,lang,fieldId})});
-  setUsage(s.usage);prog.textContent='';res.hidden=false;res.innerHTML=gridHtml(s,preview,g,jobs.length-ok.length,!!stop);bindCells(s);
+  setUsage(s.usage);prog.textContent='';res.hidden=false;
+  let geo=null;
+  if(gps){
+    geo={base:gps,perZone:Number.isFinite(alt)&&alt>0};
+    if(geo.perZone){
+      const fw=cropFootprintM(alt),fh=fw*(imgH/imgW),mppx=fw/imgW,mppy=fh/imgH;
+      s.zones.forEach(z=>{
+        const m=/^([A-Z])(\d+)$/.exec(z.zone);if(!m)return;
+        const c=m[1].charCodeAt(0)-65,r=+m[2]-1,cx=(c+.5)*tw,cy=(r+.5)*th;
+        z.latLon=zoneLatLon(gps,(cx-imgW/2)*mppx,-(cy-imgH/2)*mppy);
+      });
+    }
+  }
+  res.innerHTML=gridHtml(s,preview,g,jobs.length-ok.length,!!stop,geo);bindCells(s);
+  if(geo)renderGeoMap(geo,s.zones);
 }
 async function runVideo(f,crop,alt,fieldId){
   const n=+query('#dFrames').value,prog=query('#dProg'),res=query('#dResult');
@@ -781,8 +896,9 @@ async function runVideo(f,crop,alt,fieldId){
   setUsage(s.usage);prog.textContent='';
   const by={};s.zones.forEach(z=>by[z.zone]=z);
   res.hidden=false;res.innerHTML=`<h2>Video check</h2><p><b>${s.counts.flagged} of ${s.counts.total}</b> frames flagged.</p>${s.summary.overview?`<p>${esc(s.summary.overview)}</p>`:''}
-  <div class="frames">${ok.map(r=>{const z=by[r.t.toFixed(1)+'s']||r;return `<figure class="s${z.severity}"><img src="${r.image}" alt="Video frame at ${r.t.toFixed(1)} seconds"><figcaption><b>${r.t.toFixed(1)} s</b> · ${esc(z.condition)} · ${SEV[z.severity].toLowerCase()}<br><span class="muted small">${esc(z.note||'')}</span></figcaption></figure>`}).join('')}</div>
-  ${planHtml(s.summary)}<p class="small muted">The video was not uploaded, only these frames. Saved to your history. Analysed by ${esc(s.models.vision)} and ${esc(s.models.text)}.</p>`;
+  <div class="frames">${ok.map(r=>{const z=by[r.t.toFixed(1)+'s']||r;return `<figure style="border-color:${conditionColor(z.condition)}"><img src="${r.image}" alt="Video frame at ${r.t.toFixed(1)} seconds"><figcaption><b>${r.t.toFixed(1)} s</b> · ${esc(CONDITION_LABEL[z.condition]||z.condition)} · ${SEV[z.severity].toLowerCase()}<br><span class="muted small">${esc(z.note||'')}</span></figcaption></figure>`}).join('')}</div>
+  ${conditionLegend()}
+  ${planHtml(s.summary)}<p class="small muted">The video was not uploaded, only these frames. Video has no location data, so it cannot be shown on a map. Saved to your history. Analysed by ${esc(s.models.vision)} and ${esc(s.models.text)}.</p>`;
   if(frames.length-ok.length)res.insertAdjacentHTML('beforeend',`<p class="note">${frames.length-ok.length} frame(s) could not be analysed.</p>`);
 }
 query('#dRun').onclick=async()=>{
@@ -791,9 +907,12 @@ query('#dRun').onclick=async()=>{
   D.busy=true;updateCost();res.hidden=true;
   try{
     if(D.mode==='closeup'){
-      prog.textContent='Analysing the photo…';const image=await shrink(f);
+      prog.textContent='Analysing the photo…';const[gps,image]=[await extractGPS(f),await shrink(f)];
       const o=await api('/api/diagnose',{method:'POST',headers:J,body:JSON.stringify({image,lang,cropHint:crop,source:'drone',fieldId})});
       setUsage(o.usage);prog.textContent='';res.hidden=false;showLive(o,'#dResult');
+      const geo=gps?{base:gps,perZone:false}:null;
+      res.insertAdjacentHTML('beforeend',geoSectionHtml(geo));
+      if(geo)renderGeoMap(geo);
     }else if(D.mode==='overview')await runOverview(f,crop,alt,fieldId);
     else await runVideo(f,crop,alt,fieldId);
   }catch(e){prog.textContent='';res.hidden=false;res.innerHTML=`<h2>Could not finish the analysis</h2><p>${esc(e.message)}</p>`}
