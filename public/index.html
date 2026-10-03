@@ -10,6 +10,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
@@ -44,11 +45,16 @@
     <div class="split">
       <div class="panel">
         <svg id="mapsvg" viewBox="0 0 800 500" role="application" aria-label="Elevation map. Click to add field boundary points."></svg>
+        <div id="map3dWrap" hidden>
+          <div id="map3d" role="img" aria-label="3D relief view of the terrain and erosion risk" aria-hidden="true"></div>
+          <p class="small muted" id="map3dHint">Drag to rotate, scroll to zoom. Colour shows soil loss once a field is closed.</p>
+        </div>
         <div class="toolbar">
           <button class="btn" id="mClose" disabled>Close field</button>
           <button class="btn ghost" id="mUndo">Undo point</button>
           <button class="btn ghost" id="mClear">Clear</button>
           <button class="btn ghost" id="mSample">Load sample field</button>
+          <button class="btn ghost" id="m3dToggle">View in 3D</button>
         </div>
         <p class="note" id="mHelp">Click at least 3 points. Click the first point, or use Close field, to finish.</p>
         <p class="small muted" id="mLegend"></p>

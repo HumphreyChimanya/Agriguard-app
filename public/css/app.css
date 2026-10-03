@@ -32,8 +32,9 @@ p{margin:0 0 10px}
 .small{font-size:14px}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .side{position:sticky;top:env(safe-area-inset-top,0px);align-self:start;max-height:100vh;overflow:auto;padding:26px 14px;background:var(--panel);border-right:1px solid var(--line);box-shadow:var(--shadow-sm)}
-.brand{padding:0 10px 22px;display:flex;align-items:center;gap:10px}
-.brand .mark{width:34px;height:34px;flex:none;border-radius:10px;background:linear-gradient(155deg,var(--green2),var(--green));box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center;color:var(--on-green);font:700 17px var(--fd)}
+.brand{padding:0 10px 22px;display:flex;align-items:center;gap:10px;perspective:400px}
+.brand .mark{width:34px;height:34px;flex:none;border-radius:10px;background:linear-gradient(155deg,var(--green2),var(--green));box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center;color:var(--on-green);font:700 17px var(--fd);transform-style:preserve-3d;animation:mark-wobble 7s ease-in-out infinite}
+@keyframes mark-wobble{0%,100%{transform:rotateY(-16deg) rotateX(5deg)}50%{transform:rotateY(16deg) rotateX(-5deg)}}
 .brand b{display:block;font:700 26px var(--fd);letter-spacing:-.03em;color:var(--green)}
 .brand span{display:block;font-size:12.5px;color:var(--muted);line-height:1.35}
 nav button{display:flex;align-items:center;width:100%;text-align:left;padding:10px 12px;margin-bottom:2px;border:0;border-left:3px solid transparent;border-radius:10px;background:none;color:var(--ink);font:500 15px var(--fb);cursor:pointer;transition:background .15s var(--ease),color .15s var(--ease)}
@@ -88,8 +89,8 @@ tfoot td{font-weight:700;border-bottom:0}
 .alerts li.bad{border-left-color:var(--bad)}.alerts li.warn{border-left-color:var(--maize)}.alerts li.info{border-left-color:var(--water)}
 .alerts li b{display:block}
 .days{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-.day{padding:12px 6px;text-align:center;background:var(--bg);border:1px solid var(--line);border-radius:12px;font-size:13.5px;transition:transform .15s var(--ease),box-shadow .15s var(--ease)}
-.day:hover{transform:translateY(-2px);box-shadow:var(--shadow-sm)}
+.day{padding:12px 6px;text-align:center;background:var(--bg);border:1px solid var(--line);border-radius:12px;font-size:13.5px;transition:transform .2s var(--ease),box-shadow .2s var(--ease);transform-style:preserve-3d}
+.day:hover{transform:perspective(500px) rotateX(8deg) translateY(-3px);box-shadow:var(--shadow-md)}
 .day b{display:block;font-size:14px}
 .day .t{font:700 20px var(--fd);margin:2px 0}
 .day .r{color:var(--water);font-weight:700}
@@ -101,6 +102,9 @@ tfoot td{font-weight:700;border-bottom:0}
 .toast.show{opacity:1}
 /* map */
 #mapsvg{width:100%;height:auto;display:block;border-radius:12px;border:1px solid var(--line);cursor:crosshair;touch-action:manipulation;background:var(--soft)}
+#map3d{width:100%;height:420px;border-radius:12px;border:1px solid var(--line);background:var(--soft);cursor:grab;touch-action:none;overflow:hidden}
+#map3d:active{cursor:grabbing}
+#map3d canvas{display:block;width:100%;height:100%}
 .dealer-map{width:100%;height:430px;border-radius:12px;border:1px solid var(--line);background:var(--soft);z-index:0}
 .dealer-map.map-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
 .dealer-map .leaflet-popup-content-wrapper{background:var(--panel);color:var(--ink);border-radius:10px;box-shadow:var(--shadow-md)}
@@ -116,7 +120,7 @@ tfoot td{font-weight:700;border-bottom:0}
 .dealer-pin-icon.you{background:var(--water);color:#fff;width:22px;height:22px;font-size:11px}
 .dealer-layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(300px,.85fr);gap:18px;align-items:start}
 .dealer-list{display:grid;gap:10px}.dealer-card{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);transition:transform .15s var(--ease),box-shadow .15s var(--ease),border-color .15s var(--ease)}
-.dealer-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-sm);border-color:color-mix(in srgb,var(--green) 40%,var(--line))}
+.dealer-card:hover{transform:perspective(900px) rotateX(2deg) rotateY(-2deg) translateY(-3px);box-shadow:var(--shadow-md);border-color:color-mix(in srgb,var(--green) 40%,var(--line))}
 .dealer-card.selected{border-color:var(--green);box-shadow:0 0 0 2px color-mix(in srgb,var(--green) 18%,transparent)}
 .dealer-card h3{margin-bottom:2px}.dealer-card p{margin:3px 0;color:var(--muted);font-size:14px}.dealer-card .chips{margin:8px 0}.dealer-card .toolbar{margin-top:8px}
 .dealer-empty{padding:18px;background:var(--bg);border:1px dashed var(--line);border-radius:10px;color:var(--muted)}
@@ -128,7 +132,7 @@ tfoot td{font-weight:700;border-bottom:0}
 /* pest */
 .samples{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .sample{padding:0;border:2px solid var(--line);border-radius:12px;background:var(--bg);cursor:pointer;overflow:hidden;text-align:left;color:var(--ink);font:500 13.5px var(--fb);transition:transform .15s var(--ease),box-shadow .15s var(--ease),border-color .15s var(--ease)}
-.sample:hover{transform:translateY(-2px);box-shadow:var(--shadow-sm)}
+.sample:hover{transform:perspective(600px) rotateX(5deg) rotateY(-4deg) translateY(-2px);box-shadow:var(--shadow-md)}
 .sample:hover,.sample[aria-pressed="true"]{border-color:var(--green)}
 .sample svg,.leafview svg,.leafview img{display:block;width:100%;height:auto}
 .sample span{display:block;padding:6px 9px}
@@ -193,7 +197,9 @@ ol.tx{padding-left:20px;margin:8px 0}ol.tx li{margin-bottom:6px}
 .topbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-6px 0 16px;min-height:38px}
 .topbar .bm{font:700 24px var(--fd);letter-spacing:-.03em;color:var(--green);margin-right:auto}
 @media (min-width:861px){.topbar .bm{visibility:hidden}}
-dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--ink);padding:0;width:min(440px,calc(100vw - 28px));max-height:calc(100vh - 28px);overflow:auto;box-shadow:var(--shadow-lg)}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--ink);padding:0;width:min(440px,calc(100vw - 28px));max-height:calc(100vh - 28px);overflow:auto;box-shadow:var(--shadow-lg);perspective:800px}
+dialog[open]{animation:dlg-flip-in .4s var(--ease) both}
+@keyframes dlg-flip-in{from{opacity:0;transform:rotateX(-20deg) translateY(14px) scale(.96)}to{opacity:1;transform:none}}
 dialog::backdrop{background:rgba(10,20,15,.55);backdrop-filter:blur(2px)}
 .dlg{padding:22px}
 .err{color:var(--bad);font-weight:700;min-height:1.5em;margin:8px 0 0}

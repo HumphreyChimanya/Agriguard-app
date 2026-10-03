@@ -7,6 +7,7 @@ let toastT;function toast(m){const t=query('#toast');t.textContent=m;t.classList
 
 /* ---------- theme ---------- */
 const prefersDark=()=>{try{return matchMedia('(prefers-color-scheme: dark)').matches}catch(e){return false}};
+const prefersReducedMotion=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){return false}};
 function applyTheme(t){
   if(t)document.documentElement.setAttribute('data-theme',t);else document.documentElement.removeAttribute('data-theme');
   const dark=t?t==='dark':prefersDark();
@@ -189,6 +190,8 @@ query('#dealerLocate').onclick=()=>{if(!navigator.geolocation){toast('Location i
 
 /* ---------- 2 map ---------- */
 const MAP={W:800,H:500,m:1.5,pts:[],closed:false};
+const EROSION_RGB={low:[0.37,0.62,0.42],moderate:[0.85,0.64,0.12],high:[0.85,0.41,0.12],severe:[0.70,0.15,0.12]};
+let T3=null,T3dirty=true;
 const elev=(x,y)=>1180+38*Math.exp(-((x-230)**2+(y-170)**2)/(2*150**2))+26*Math.exp(-((x-610)**2+(y-360)**2)/(2*170**2))+12*Math.sin(x/90)*Math.cos(y/70)+x*0.012;
 const TBL={1:['L','B'],2:['B','R'],3:['L','R'],4:['T','R'],5:['T','R','L','B'],6:['T','B'],7:['T','L'],8:['T','L'],9:['T','B'],10:['T','L','B','R'],11:['T','R'],12:['L','R'],13:['B','R'],14:['L','B']};
 function contours(){
@@ -225,6 +228,7 @@ function analyze(){
   return{ha,cells,ms,L,ls:LS(ms,L),A,cx,cy,relief,R,K,C,P};
 }
 function drawMap(){
+  markTerrain3DDirty();
   const a=analyze(),p=MAP.pts;let s='';
   if(a&&!a.tooSmall)a.cells.forEach(c=>{s+=`<rect x="${c.x-5}" y="${c.y-5}" width="10" height="10" fill="${css('--c-'+({low:'low',moderate:'mod',high:'high',severe:'sev'})[eroClass(c.a)[0]])}" opacity=".6"/>`});
   if(p.length){s+=`<path d="M${p.map(q=>q.join(' ')).join('L')}${MAP.closed?'Z':''}" fill="${MAP.closed?'none':'none'}" style="stroke:var(--ink)" stroke-width="2.5" ${MAP.closed?'':'stroke-dasharray="6 4"'}/>`;
@@ -263,6 +267,106 @@ function drawMap(){
   ['fR','fK','fC','fP'].forEach(id=>query('#'+id).addEventListener('input',drawMap));
   drawMap();
 })();
+
+/* ---------- 2 map: 3D terrain ---------- */
+function markTerrain3DDirty(){T3dirty=true;if(T3&&!query('#map3dWrap').hidden)rebuildTerrain3D()}
+function vertexColor(x,y,h,a){
+  if(a&&!a.tooSmall&&inPoly(x,y,MAP.pts)){
+    const sev=a.R*a.K*LS(slopeAt(x,y),a.L)*a.C*a.P;
+    return EROSION_RGB[eroClass(sev)[0]];
+  }
+  const g=[0.32,0.56,0.35],t=[0.64,0.54,0.34];
+  return [g[0]+(t[0]-g[0])*h,g[1]+(t[1]-g[1])*h,g[2]+(t[2]-g[2])*h];
+}
+function buildTerrainGeometry(){
+  const seg=50,W=MAP.W,H=MAP.H,exag=120;
+  const geo=new THREE.PlaneGeometry(W,H,seg,seg),pos=geo.attributes.position;
+  const elevs=[];let mn=1e9,mx=-1e9;
+  for(let i=0;i<pos.count;i++){const x=pos.getX(i)+W/2,y=H/2-pos.getY(i),e=elev(x,y);elevs.push(e);mn=Math.min(mn,e);mx=Math.max(mx,e)}
+  const range=Math.max(1,mx-mn),a=analyze(),colors=new Float32Array(pos.count*3);
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i)+W/2,y=H/2-pos.getY(i),h=(elevs[i]-mn)/range;
+    pos.setZ(i,h*exag);
+    const [r,g,b]=vertexColor(x,y,h,a);
+    colors[i*3]=r;colors[i*3+1]=g;colors[i*3+2]=b;
+  }
+  geo.setAttribute('color',new THREE.BufferAttribute(colors,3));
+  geo.computeVertexNormals();
+  geo.userData={mn,range,exag};
+  return geo;
+}
+function heightAt3D(x,y){const{mn,range,exag}=T3.mesh.geometry.userData;return(elev(x,y)-mn)/range*exag}
+function updateBoundary3D(){
+  T3.boundary.children.slice().forEach(c=>{T3.boundary.remove(c);c.geometry?.dispose();c.material?.dispose()});
+  const p=MAP.pts;if(!p.length)return;
+  const pts=p.map(([x,y])=>new THREE.Vector3(x-MAP.W/2,heightAt3D(x,y)+2,y-MAP.H/2));
+  if(MAP.closed)pts.push(pts[0].clone());
+  const lineGeo=new THREE.BufferGeometry().setFromPoints(pts);
+  T3.boundary.add(new THREE.Line(lineGeo,new THREE.LineBasicMaterial({color:0x14291f,linewidth:2})));
+  pts.forEach(v=>{const dot=new THREE.Mesh(new THREE.SphereGeometry(5,12,12),new THREE.MeshBasicMaterial({color:0xD9A21F}));dot.position.copy(v);T3.boundary.add(dot)});
+}
+function rebuildTerrain3D(){
+  if(!T3)return;
+  const geo=buildTerrainGeometry();
+  T3.mesh.geometry.dispose();T3.mesh.geometry=geo;
+  updateBoundary3D();
+  T3dirty=false;
+}
+function resizeTerrain3D(){
+  if(!T3)return;const el=T3.el,w=el.clientWidth||600,h=el.clientHeight||420;
+  T3.camera.aspect=w/h;T3.camera.updateProjectionMatrix();T3.renderer.setSize(w,h);
+}
+function setCameraFromOrbit(){
+  const{az,pol,dist}=T3,x=dist*Math.sin(pol)*Math.sin(az),y=dist*Math.cos(pol),z=dist*Math.sin(pol)*Math.cos(az);
+  T3.camera.position.set(x,y,z);T3.camera.lookAt(0,45,0);
+}
+function bindOrbit(el){
+  let sx=0,sy=0,saz=0,spol=0;
+  const start=(x,y)=>{T3.dragging=true;sx=x;sy=y;saz=T3.az;spol=T3.pol;T3.lastInteract=performance.now()};
+  const move=(x,y)=>{if(!T3.dragging)return;T3.az=saz-(x-sx)*0.008;T3.pol=Math.min(1.45,Math.max(0.25,spol-(y-sy)*0.008));T3.lastInteract=performance.now()};
+  const end=()=>{T3.dragging=false};
+  el.addEventListener('pointerdown',e=>{try{el.setPointerCapture(e.pointerId)}catch(err){}start(e.clientX,e.clientY)});
+  el.addEventListener('pointermove',e=>move(e.clientX,e.clientY));
+  el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);
+  el.addEventListener('wheel',e=>{e.preventDefault();T3.dist=Math.min(1400,Math.max(260,T3.dist+e.deltaY*0.6));T3.lastInteract=performance.now()},{passive:false});
+}
+function terrainRenderLoop(){
+  if(!T3||T3.paused)return;
+  const idle=performance.now()-T3.lastInteract>1500;
+  if(idle&&!T3.dragging&&!prefersReducedMotion())T3.az+=0.0022;
+  setCameraFromOrbit();
+  T3.renderer.render(T3.scene,T3.camera);
+  T3.raf=requestAnimationFrame(terrainRenderLoop);
+}
+function initTerrain3D(){
+  const el=query('#map3d'),w=el.clientWidth||600,h=el.clientHeight||420;
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color(css('--soft')||'#dce5d8');
+  const camera=new THREE.PerspectiveCamera(42,w/h,1,4000);
+  const renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setSize(w,h);renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+  el.innerHTML='';el.appendChild(renderer.domElement);
+  scene.add(new THREE.AmbientLight(0xffffff,0.7));
+  const sun=new THREE.DirectionalLight(0xffffff,0.85);sun.position.set(300,500,200);scene.add(sun);
+  const mesh=new THREE.Mesh(buildTerrainGeometry(),new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.9}));
+  mesh.rotation.x=-Math.PI/2;scene.add(mesh);
+  const boundary=new THREE.Group();scene.add(boundary);
+  T3={scene,camera,renderer,mesh,boundary,el,az:0.9,pol:1.0,dist:620,dragging:false,lastInteract:0,paused:false,raf:null};
+  updateBoundary3D();T3dirty=false;
+  bindOrbit(el);
+  terrainRenderLoop();
+  window.addEventListener('resize',resizeTerrain3D);
+}
+function setMapView3D(show){
+  query('#mapsvg').style.display=show?'none':'block';
+  query('#map3dWrap').hidden=!show;
+  query('#m3dToggle').textContent=show?'View in 2D':'View in 3D';
+  if(show){
+    if(!T3)initTerrain3D();
+    else{T3.paused=false;if(T3dirty)rebuildTerrain3D();resizeTerrain3D();terrainRenderLoop()}
+  }else if(T3){T3.paused=true}
+}
+query('#m3dToggle').onclick=()=>setMapView3D(query('#map3dWrap').hidden);
 
 /* ---------- 3 pest ---------- */
 const LEAF='M12 62C60 6 150 4 192 62C150 120 60 118 12 62Z',BGL='#C9C2A8';

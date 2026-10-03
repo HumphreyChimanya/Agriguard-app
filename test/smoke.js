@@ -1,12 +1,14 @@
-// Runs the whole backend against local mocks of Open-Meteo and Mistral. No network, no API key, throwaway database.
+// Runs the whole backend against local mocks of Open-Meteo and Mistral, and a real Postgres
+// (set DATABASE_URL, e.g. via `docker compose up -d postgres`). No network, no API key needed.
 import http from 'node:http';
-import os from 'node:os';
-import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mbewu-test-'));
+if (!process.env.DATABASE_URL) {
+  console.error('DATABASE_URL is required to run the tests, e.g.\n  DATABASE_URL=postgres://postgres:postgres@localhost:5432/mbewu_test npm test\nSee docker-compose.yml for a local Postgres you can start with `docker compose up -d postgres`.');
+  process.exit(1);
+}
 const calls = { weather: 0, mistral: [] };
 
 const mock = http.createServer((req, res) => {
@@ -41,12 +43,15 @@ const mock = http.createServer((req, res) => {
 await new Promise((r) => mock.listen(0, r));
 const mp = mock.address().port;
 Object.assign(process.env, {
-  DATA_DIR: tmp, WEATHER_BASE_URL: `http://127.0.0.1:${mp}/v1`, MISTRAL_BASE_URL: `http://127.0.0.1:${mp}/mistral`,
+  WEATHER_BASE_URL: `http://127.0.0.1:${mp}/v1`, MISTRAL_BASE_URL: `http://127.0.0.1:${mp}/mistral`,
   MISTRAL_API_KEY: 'test-key', VISION_MODEL: 'vision-x', TEXT_MODEL: 'text-y', DAILY_VISION_LIMIT: '12', DAILY_TEXT_LIMIT: '10',
 });
 
 const { app } = await import('../server.js');
 const { db } = await import('../db.js');
+// Schema already exists (db.js creates it); start every run from a clean slate so fixed
+// test emails below never collide with leftovers from a previous run.
+await db.prepare('TRUNCATE users, sessions, fields, diagnoses, usage RESTART IDENTITY CASCADE').run();
 const srv = app.listen(0);
 await new Promise((r) => srv.on('listening', r));
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -93,7 +98,7 @@ r = await signup(ana, 'Ana@Farm.zm', { name: 'Ana Mwansa', lang: 'bem', farmName
 assert.equal(r.status, 201); assert.equal(r.json.user.email, 'ana@farm.zm'); assert.equal(r.json.user.lang, 'bem'); assert.equal(r.json.user.role, 'farmer'); assert.equal(r.json.user.droneOnboarded, false);
 assert.ok(!('pass_hash' in r.json.user) && !JSON.stringify(r.json).includes('scrypt'));
 assert.match(r.setCookie[0], /HttpOnly/i); assert.match(r.setCookie[0], /SameSite=Lax/i); ok('signup creates account, lowercases email, sets HttpOnly SameSite cookie, leaks no hash');
-assert.match(db.prepare('SELECT pass_hash FROM users WHERE email=?').get('ana@farm.zm').pass_hash, /^scrypt\$/); ok('password is stored as a scrypt hash');
+assert.match((await db.prepare('SELECT pass_hash FROM users WHERE email=?').get('ana@farm.zm')).pass_hash, /^scrypt\$/); ok('password is stored as a scrypt hash');
 r = await signup(client(), 'ANA@farm.zm'); assert.equal(r.status, 409); ok('duplicate email is refused (case-insensitive)');
 r = await ana.get('/api/auth/me'); assert.equal(r.json.user.name, 'Ana Mwansa'); assert.equal(r.json.usage.vision.limit, 12); ok('me returns the user and daily limits');
 
@@ -144,7 +149,7 @@ r = await cat.post('/api/drone/tile', { image: PNG, crop: 'FAILME' }); assert.eq
 r = await cat.get('/api/auth/me'); assert.equal(r.json.usage.vision.used, 0); ok('a failed model call is refunded');
 for (let i = 0; i < 12; i++) { r = await cat.post('/api/drone/tile', { image: PNG }); assert.equal(r.status, 200); }
 r = await cat.post('/api/drone/tile', { image: PNG }); assert.equal(r.status, 429); assert.match(r.json.error, /limit/); ok('13th vision call hits the daily limit of 12');
-db.prepare("UPDATE users SET role='extension_officer' WHERE email='cat@farm.zm'").run();
+await db.prepare("UPDATE users SET role='extension_officer' WHERE email='cat@farm.zm'").run();
 r = await cat.post('/api/drone/tile', { image: PNG }); assert.equal(r.status, 200); ok('extension officers get a higher limit');
 
 /* --- account management --- */
@@ -158,11 +163,11 @@ const again = client(); r = await again.post('/api/auth/login', { email: 'ana@fa
 r = await again.post('/api/auth/login', { email: 'ana@farm.zm', password: 'brand new pass 77' }); assert.equal(r.status, 200); ok('old password stops working, new one works');
 r = await again.post('/api/auth/logout'); assert.equal(r.status, 200); r = await again.get('/api/auth/me'); assert.equal(r.json.user, null); ok('logout ends the session');
 r = await ana.del('/api/account', { password: 'wrong' }); assert.equal(r.status, 403);
-const uid = db.prepare('SELECT id FROM users WHERE email=?').get('ana@farm.zm').id;
+const uid = (await db.prepare('SELECT id FROM users WHERE email=?').get('ana@farm.zm')).id;
 r = await ana.del('/api/account', { password: 'brand new pass 77' }); assert.equal(r.status, 200);
 for (const t of ['users', 'sessions', 'fields', 'diagnoses', 'usage']) {
   const col = t === 'users' ? 'id' : 'user_id';
-  assert.equal(db.prepare(`SELECT COUNT(*) c FROM ${t} WHERE ${col}=?`).get(uid).c, 0);
+  assert.equal(Number((await db.prepare(`SELECT COUNT(*) c FROM ${t} WHERE ${col}=?`).get(uid)).c), 0);
 }
 ok('deleting an account removes the user, sessions, fields, history and usage');
 r = await ana.get('/api/auth/me'); assert.equal(r.json.user, null); ok('deleted account is signed out');
@@ -171,7 +176,7 @@ r = await fetch(base + '/'); assert.ok(r.headers.get('content-security-policy').
 
 /* --- invite code (separate process because it is read at start-up) --- */
 srv.close();
-const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server.js'], { cwd: path.resolve(import.meta.dirname, '..'), env: { ...process.env, PORT: '38217', INVITE_CODE: 'maize2026', DATA_DIR: path.join(tmp, 'b') }, stdio: 'ignore' });
+const child = spawn(process.execPath, ['server.js'], { cwd: path.resolve(import.meta.dirname, '..'), env: { ...process.env, PORT: '38217', INVITE_CODE: 'maize2026' }, stdio: 'ignore' });
 await new Promise((res) => setTimeout(res, 1500));
 const inv = async (code) => (await fetch('http://127.0.0.1:38217/api/auth/signup', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'mbewu' }, body: JSON.stringify({ name: 'Dee', email: `dee${code}@farm.zm`, password: 'correct horse 42', inviteCode: code }) })).status;
 assert.equal(await inv('wrong'), 403); assert.equal(await inv('maize2026'), 201); child.kill(); ok('invite code is required when set');

@@ -2,7 +2,6 @@
 // Covers sign-up, onboarding, drone overview/video/close-up, history, sign-out. Run with: npm run test:ui
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {JSDOM} from 'jsdom';
 const PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -15,9 +14,12 @@ const mock=http.createServer((req,res)=>{let b='';req.on('data',c=>b+=c);req.on(
  else if(sys.includes('advise smallholder')) content=JSON.stringify({summary:'Likely armyworm.',severity:'moderate',steps:['Scout 50 plants.'],when_to_get_help:'If it spreads.'});
  else content='Plant when rains are steady.';
  res.end(JSON.stringify({choices:[{message:{content}}]}))})});
+if(!process.env.DATABASE_URL){console.error('DATABASE_URL is required to run the tests, e.g.\n  DATABASE_URL=postgres://postgres:postgres@localhost:5432/mbewu_test npm run test:ui\nSee docker-compose.yml for a local Postgres you can start with `docker compose up -d postgres`.');process.exit(1)}
 await new Promise(r=>mock.listen(0,r));const mp=mock.address().port;
-Object.assign(process.env,{DATA_DIR:fs.mkdtempSync(path.join(os.tmpdir(),'fe-')),WEATHER_BASE_URL:`http://127.0.0.1:${mp}/v1`,MISTRAL_BASE_URL:`http://127.0.0.1:${mp}/m`,MISTRAL_API_KEY:'k'});
+Object.assign(process.env,{WEATHER_BASE_URL:`http://127.0.0.1:${mp}/v1`,MISTRAL_BASE_URL:`http://127.0.0.1:${mp}/m`,MISTRAL_API_KEY:'k'});
 const {app}=await import('../server.js');
+const {db}=await import('../db.js');
+await db.prepare('TRUNCATE users, sessions, fields, diagnoses, usage RESTART IDENTITY CASCADE').run();
 const srv=app.listen(0);await new Promise(r=>srv.on('listening',r));const base=`http://127.0.0.1:${srv.address().port}/`;
 const appJs=fs.readFileSync(path.join(import.meta.dirname,'..','public','js','app.js'),'utf8');
 const html=fs.readFileSync(path.join(import.meta.dirname,'..','public','index.html'),'utf8')

@@ -101,8 +101,8 @@ async function mistralChat({ model, messages, json = false, temperature = 0.2, m
 
 // Charge quota first, refund if the upstream call fails.
 async function withQuota(user, kind, fn) {
-  if (!takeQuota(user, kind, 1)) throw new HttpError(429, 'You have reached today\'s analysis limit. It resets at midnight Zambia time.');
-  try { return await fn(); } catch (e) { refundQuota(user, kind, 1); throw e; }
+  if (!(await takeQuota(user, kind, 1))) throw new HttpError(429, 'You have reached today\'s analysis limit. It resets at midnight Zambia time.');
+  try { return await fn(); } catch (e) { await refundQuota(user, kind, 1); throw e; }
 }
 
 /* ---------- app ---------- */
@@ -179,13 +179,13 @@ app.get('/api/dealers', weatherLimit, (req, res) => {
 
 /* ---------- accounts ---------- */
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
-const sessionReply = (user) => ({ user: publicUser(user), usage: usageFor(user) });
+const sessionReply = async (user) => ({ user: publicUser(user), usage: await usageFor(user) });
 const safeEqual = (a, b) => {
   const x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(x, y);
 };
-function startSession(req, res, userId) {
-  setSessionCookie(req, res, createSession(userId));
+async function startSession(req, res, userId) {
+  setSessionCookie(req, res, await createSession(userId));
 }
 
 app.post('/api/auth/signup', signupLimit, h(async (req, res) => {
@@ -201,14 +201,14 @@ app.post('/api/auth/signup', signupLimit, h(async (req, res) => {
   const hash = await hashPassword(b.password);
   let id;
   try {
-    id = db.prepare('INSERT INTO users(email,name,pass_hash,lang,farm_name,created_at,last_login) VALUES(?,?,?,?,?,?,?)')
-      .run(email, name, hash, lang, farm, now(), now()).lastInsertRowid;
+    id = (await db.prepare('INSERT INTO users(email,name,pass_hash,lang,farm_name,created_at,last_login) VALUES(?,?,?,?,?,?,?) RETURNING id')
+      .run(email, name, hash, lang, farm, now(), now())).lastInsertRowid;
   } catch (e) {
-    if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'An account with this email already exists. Try signing in.');
+    if (e.code === '23505') throw new HttpError(409, 'An account with this email already exists. Try signing in.');
     throw e;
   }
-  startSession(req, res, id);
-  res.status(201).json(sessionReply(db.prepare('SELECT * FROM users WHERE id=?').get(id)));
+  await startSession(req, res, id);
+  res.status(201).json(await sessionReply(await db.prepare('SELECT * FROM users WHERE id=?').get(id)));
 }));
 
 app.post('/api/auth/login', authLimit, h(async (req, res) => {
@@ -216,87 +216,87 @@ app.post('/api/auth/login', authLimit, h(async (req, res) => {
   const key = `${req.ip}|${email}`;
   const wait = throttleWait(key);
   if (wait) { res.set('Retry-After', String(wait)); throw new HttpError(429, `Too many failed attempts. Try again in ${Math.ceil(wait / 60)} minute(s).`); }
-  const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+  const user = await db.prepare('SELECT * FROM users WHERE email=?').get(email);
   const ok = await verifyPassword(password, user ? user.pass_hash : DUMMY_HASH);
   if (!user || !ok) { throttleFail(key); throw new HttpError(401, 'Email or password is not correct.'); }
   throttleClear(key);
-  db.prepare('UPDATE users SET last_login=? WHERE id=?').run(now(), user.id);
-  if (req.sessionToken) deleteSession(req.sessionToken);
-  startSession(req, res, user.id);
-  res.json(sessionReply(user));
+  await db.prepare('UPDATE users SET last_login=? WHERE id=?').run(now(), user.id);
+  if (req.sessionToken) await deleteSession(req.sessionToken);
+  await startSession(req, res, user.id);
+  res.json(await sessionReply(user));
 }));
 
-app.post('/api/auth/logout', (req, res) => {
-  deleteSession(req.sessionToken);
+app.post('/api/auth/logout', h(async (req, res) => {
+  await deleteSession(req.sessionToken);
   clearSessionCookie(req, res);
   res.json({ ok: true });
-});
+}));
 
-app.get('/api/auth/me', (req, res) => {
+app.get('/api/auth/me', h(async (req, res) => {
   if (!req.user) return res.json({ user: null });
-  res.json(sessionReply(req.user));
-});
+  res.json(await sessionReply(req.user));
+}));
 
-app.patch('/api/account', requireAuth, (req, res) => {
+app.patch('/api/account', requireAuth, h(async (req, res) => {
   const b = req.body || {}, u = req.user, sets = [], vals = [];
   if (b.name !== undefined) { const v = cleanStr(b.name, 80); if (!v) return res.status(400).json({ error: 'Name cannot be empty.' }); sets.push('name=?'); vals.push(v); }
   if (b.farmName !== undefined) { sets.push('farm_name=?'); vals.push(cleanStr(b.farmName, 80)); }
   if (b.lang !== undefined) { if (!LANG_NAME[b.lang]) return res.status(400).json({ error: 'Unsupported language.' }); sets.push('lang=?'); vals.push(b.lang); }
   if (b.droneOnboarded !== undefined) { sets.push('drone_onboarded=?'); vals.push(b.droneOnboarded ? 1 : 0); }
-  if (sets.length) db.prepare(`UPDATE users SET ${sets.join(',')} WHERE id=?`).run(...vals, u.id);
-  res.json(sessionReply(db.prepare('SELECT * FROM users WHERE id=?').get(u.id)));
-});
+  if (sets.length) await db.prepare(`UPDATE users SET ${sets.join(',')} WHERE id=?`).run(...vals, u.id);
+  res.json(await sessionReply(await db.prepare('SELECT * FROM users WHERE id=?').get(u.id)));
+}));
 
 app.post('/api/account/password', requireAuth, authLimit, h(async (req, res) => {
   const { current, next } = req.body || {};
   if (!(await verifyPassword(String(current ?? ''), req.user.pass_hash))) throw new HttpError(403, 'Your current password is not correct.');
   const err = checkPassword(next, req.user.email);
   if (err) throw new HttpError(400, err);
-  db.prepare('UPDATE users SET pass_hash=? WHERE id=?').run(await hashPassword(next), req.user.id);
-  deleteUserSessions(req.user.id); // sign out everywhere, then keep this device signed in
-  startSession(req, res, req.user.id);
+  await db.prepare('UPDATE users SET pass_hash=? WHERE id=?').run(await hashPassword(next), req.user.id);
+  await deleteUserSessions(req.user.id); // sign out everywhere, then keep this device signed in
+  await startSession(req, res, req.user.id);
   res.json({ ok: true });
 }));
 
 app.delete('/api/account', requireAuth, authLimit, h(async (req, res) => {
   if (!(await verifyPassword(String(req.body?.password ?? ''), req.user.pass_hash))) throw new HttpError(403, 'Your password is not correct.');
-  db.prepare('DELETE FROM users WHERE id=?').run(req.user.id); // cascades to sessions, fields, history, usage
+  await db.prepare('DELETE FROM users WHERE id=?').run(req.user.id); // cascades to sessions, fields, history, usage
   clearSessionCookie(req, res);
   res.json({ ok: true });
 }));
 
 /* ---------- fields and history ---------- */
 const fieldOut = (f) => ({ id: f.id, name: f.name, crop: f.crop, ha: f.ha, erosion: f.erosion, moisture: f.moisture });
-app.get('/api/fields', requireAuth, (req, res) => {
-  res.json({ fields: db.prepare('SELECT * FROM fields WHERE user_id=? ORDER BY id').all(req.user.id).map(fieldOut) });
-});
-app.post('/api/fields', requireAuth, (req, res) => {
+app.get('/api/fields', requireAuth, h(async (req, res) => {
+  res.json({ fields: (await db.prepare('SELECT * FROM fields WHERE user_id=? ORDER BY id').all(req.user.id)).map(fieldOut) });
+}));
+app.post('/api/fields', requireAuth, h(async (req, res) => {
   const b = req.body || {}, name = cleanStr(b.name, 80), crop = cleanStr(b.crop, 40), ha = Number(b.ha);
   if (!name || !crop || !Number.isFinite(ha) || ha <= 0 || ha > 100000) return res.status(400).json({ error: 'Name, crop and a valid area are required.' });
-  if (db.prepare('SELECT COUNT(*) c FROM fields WHERE user_id=?').get(req.user.id).c >= 200) return res.status(400).json({ error: 'Field limit reached.' });
+  if ((await db.prepare('SELECT COUNT(*) c FROM fields WHERE user_id=?').get(req.user.id)).c >= 200) return res.status(400).json({ error: 'Field limit reached.' });
   const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
-  const id = db.prepare('INSERT INTO fields(user_id,name,crop,ha,erosion,moisture,created_at) VALUES(?,?,?,?,?,?,?)')
-    .run(req.user.id, name, crop, Math.round(ha * 100) / 100, num(b.erosion), num(b.moisture), now()).lastInsertRowid;
-  res.status(201).json({ field: fieldOut(db.prepare('SELECT * FROM fields WHERE id=?').get(id)) });
-});
-app.delete('/api/fields/:id', requireAuth, (req, res) => {
-  const r = db.prepare('DELETE FROM fields WHERE id=? AND user_id=?').run(Number(req.params.id), req.user.id);
+  const id = (await db.prepare('INSERT INTO fields(user_id,name,crop,ha,erosion,moisture,created_at) VALUES(?,?,?,?,?,?,?) RETURNING id')
+    .run(req.user.id, name, crop, Math.round(ha * 100) / 100, num(b.erosion), num(b.moisture), now())).lastInsertRowid;
+  res.status(201).json({ field: fieldOut(await db.prepare('SELECT * FROM fields WHERE id=?').get(id)) });
+}));
+app.delete('/api/fields/:id', requireAuth, h(async (req, res) => {
+  const r = await db.prepare('DELETE FROM fields WHERE id=? AND user_id=?').run(Number(req.params.id), req.user.id);
   res.status(r.changes ? 200 : 404).json(r.changes ? { ok: true } : { error: 'Field not found.' });
-});
+}));
 
-function saveHistory(user, { kind, title, summary = '', detail = {}, fieldId = null }) {
-  if (fieldId != null && !db.prepare('SELECT id FROM fields WHERE id=? AND user_id=?').get(Number(fieldId), user.id)) fieldId = null;
-  return db.prepare('INSERT INTO diagnoses(user_id,field_id,kind,title,summary,detail,created_at) VALUES(?,?,?,?,?,?,?)')
-    .run(user.id, fieldId == null ? null : Number(fieldId), kind, cleanStr(title, 160), cleanStr(summary, 400), JSON.stringify(detail).slice(0, 20_000), now()).lastInsertRowid;
+async function saveHistory(user, { kind, title, summary = '', detail = {}, fieldId = null }) {
+  if (fieldId != null && !(await db.prepare('SELECT id FROM fields WHERE id=? AND user_id=?').get(Number(fieldId), user.id))) fieldId = null;
+  return (await db.prepare('INSERT INTO diagnoses(user_id,field_id,kind,title,summary,detail,created_at) VALUES(?,?,?,?,?,?,?) RETURNING id')
+    .run(user.id, fieldId == null ? null : Number(fieldId), kind, cleanStr(title, 160), cleanStr(summary, 400), JSON.stringify(detail).slice(0, 20_000), now())).lastInsertRowid;
 }
-app.get('/api/history', requireAuth, (req, res) => {
-  const rows = db.prepare('SELECT d.id, d.kind, d.title, d.summary, d.created_at, f.name AS field_name FROM diagnoses d LEFT JOIN fields f ON f.id=d.field_id WHERE d.user_id=? ORDER BY d.id DESC LIMIT 30').all(req.user.id);
+app.get('/api/history', requireAuth, h(async (req, res) => {
+  const rows = await db.prepare('SELECT d.id, d.kind, d.title, d.summary, d.created_at, f.name AS field_name FROM diagnoses d LEFT JOIN fields f ON f.id=d.field_id WHERE d.user_id=? ORDER BY d.id DESC LIMIT 30').all(req.user.id);
   res.json({ items: rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, summary: r.summary, createdAt: r.created_at, fieldName: r.field_name })) });
-});
-app.delete('/api/history/:id', requireAuth, (req, res) => {
-  const r = db.prepare('DELETE FROM diagnoses WHERE id=? AND user_id=?').run(Number(req.params.id), req.user.id);
+}));
+app.delete('/api/history/:id', requireAuth, h(async (req, res) => {
+  const r = await db.prepare('DELETE FROM diagnoses WHERE id=? AND user_id=?').run(Number(req.params.id), req.user.id);
   res.status(r.changes ? 200 : 404).json(r.changes ? { ok: true } : { error: 'Not found.' });
-});
+}));
 
 /* ---------- weather (Open-Meteo, no key needed; free tier is for non-commercial use) ---------- */
 const WMO = (c) => {
@@ -401,7 +401,7 @@ app.post('/api/diagnose', requireAuth, aiIpLimit, h(async (req, res) => {
   };
   const models = { vision: CFG.visionModel, text: CFG.textModel };
   if (!assessment.is_plant || !assessment.candidates.length) {
-    return res.json({ ok: true, not_plant: true, assessment, models, usage: usageFor(user) });
+    return res.json({ ok: true, not_plant: true, assessment, models, usage: await usageFor(user) });
   }
   const adviceRaw = await withQuota(user, 'text', () => mistralChat({
     model: CFG.textModel, json: true, temperature: 0.3, maxTokens: 800,
@@ -414,8 +414,8 @@ app.post('/api/diagnose', requireAuth, aiIpLimit, h(async (req, res) => {
     steps: cleanList(a.steps, 6, 300),
     when_to_get_help: cleanStr(a.when_to_get_help, 300),
   };
-  saveHistory(user, { kind, title: `${assessment.candidates[0].name}${assessment.crop ? ` (${assessment.crop})` : ''}`, summary: advice.summary, detail: { assessment, advice }, fieldId });
-  res.json({ ok: true, assessment, advice, language: lang, models, usage: usageFor(user) });
+  await saveHistory(user, { kind, title: `${assessment.candidates[0].name}${assessment.crop ? ` (${assessment.crop})` : ''}`, summary: advice.summary, detail: { assessment, advice }, fieldId });
+  res.json({ ok: true, assessment, advice, language: lang, models, usage: await usageFor(user) });
 }));
 
 /* ---------- drone imagery: per-zone analysis, then one summary ---------- */
@@ -450,7 +450,7 @@ app.post('/api/drone/tile', requireAuth, aiIpLimit, h(async (req, res) => {
   }));
   const parsed = parseJSON(raw);
   if (!parsed) throw new HttpError(502, 'The vision model returned an answer we could not read.');
-  res.json({ ok: true, tile: cleanTile(parsed), usage: usageFor(req.user) });
+  res.json({ ok: true, tile: cleanTile(parsed), usage: await usageFor(req.user) });
 }));
 
 const summarySystem = (lang) => `You help a smallholder farmer in Zambia plan foot scouting after a drone flight. You receive JSON listing zones of a field or moments of a video that an AI flagged, with conditions and severity. Write in ${LANG_NAME[lang] || 'English'}, in plain simple words. Respond with JSON only:
@@ -501,8 +501,8 @@ app.post('/api/drone/summary', requireAuth, aiIpLimit, h(async (req, res) => {
   };
   const kind = mode === 'video' ? 'drone-video' : 'drone-overview';
   const title = `${kind === 'drone-video' ? 'Drone video' : 'Drone field overview'}: ${counts.flagged} of ${counts.total} ${mode === 'video' ? 'frames' : 'zones'} flagged`;
-  const historyId = saveHistory(req.user, { kind, title, summary: summary.overview, detail: { counts, flagged: flagged.slice(0, 12), summary }, fieldId });
-  res.json({ ok: true, summary, counts, zones, historyId, models: { vision: CFG.visionModel, text: CFG.textModel }, usage: usageFor(req.user) });
+  const historyId = await saveHistory(req.user, { kind, title, summary: summary.overview, detail: { counts, flagged: flagged.slice(0, 12), summary }, fieldId });
+  res.json({ ok: true, summary, counts, zones, historyId, models: { vision: CFG.visionModel, text: CFG.textModel }, usage: await usageFor(req.user) });
 }));
 
 /* ---------- multilingual assistant ---------- */
@@ -512,9 +512,9 @@ app.post('/api/chat', requireAuth, aiIpLimit, h(async (req, res) => {
   if (!Array.isArray(messages) || !messages.length) throw new HttpError(400, 'messages is required.');
   const hist = messages.slice(-8).map((m) => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', content: cleanStr(m?.content, 800) })).filter((m) => m.content);
   if (!hist.length || hist[hist.length - 1].role !== 'user') throw new HttpError(400, 'The last message must be from the user.');
-  const system = `You are Mbewu, a friendly agronomy assistant for smallholder farmers in Zambia. Reply in ${LANG_NAME[lang]}, in plain simple words, in 2 to 5 short sentences. Stay on farming topics: planting, pests and diseases, soil, fertilizer, water, harvest and storage. Never give pesticide doses or mixing rates; refer the farmer to an agricultural extension officer for registered products. If you are unsure, say so and suggest asking an extension officer.`;
+  const system = `You are Mbewu, a friendly agronomy assistant for smallholder farmers in Zambia. Reply in ${LANG_NAME[lang]}, in plain simple words, in 2 to 5 short sentences, as flowing conversational prose. Stay on farming topics: planting, pests and diseases, soil, fertilizer, water, harvest and storage. Never give pesticide doses or mixing rates; refer the farmer to an agricultural extension officer for registered products. If you are unsure, say so and suggest asking an extension officer. This reply is shown as plain text and can be read aloud, so never use markdown, bullet points, numbered lists, headings or asterisks; if you have more than one point to make, join them into one or two natural sentences instead (for example "you could try maize, groundnuts or sorghum" rather than a list).`;
   const reply = await withQuota(req.user, 'text', () => mistralChat({ model: CFG.textModel, temperature: 0.4, maxTokens: 400, messages: [{ role: 'system', content: system }, ...hist] }));
-  res.json({ reply: cleanStr(reply, 1500), lang, model: CFG.textModel, usage: usageFor(req.user) });
+  res.json({ reply: cleanStr(reply, 1500), lang, model: CFG.textModel, usage: await usageFor(req.user) });
 }));
 
 function sendError(res, e) {

@@ -11,22 +11,21 @@ export const limitsFor = (role) => {
   const m = MULT[role] || 1;
   return { vision: BASE.vision * m, text: BASE.text * m };
 };
-export function usageFor(user) {
-  const row = db.prepare('SELECT vision, text FROM usage WHERE user_id=? AND day=?').get(user.id, dayKey()) || { vision: 0, text: 0 };
+export async function usageFor(user) {
+  const row = (await db.prepare('SELECT vision, text FROM usage WHERE user_id=? AND day=?').get(user.id, dayKey())) || { vision: 0, text: 0 };
   const L = limitsFor(user.role);
   return { vision: { used: row.vision, limit: L.vision }, text: { used: row.text, limit: L.text } };
 }
-// Every call is one synchronous block, so check-then-update cannot interleave in a single process.
-export function takeQuota(user, kind, n = 1) {
+// The limit check and the increment happen in one UPDATE statement, so concurrent requests
+// (same process, or across several Heroku dynos) cannot both slip past the daily cap.
+export async function takeQuota(user, kind, n = 1) {
   if (!KINDS.has(kind)) throw new Error('bad quota kind');
   const day = dayKey(), limit = limitsFor(user.role)[kind];
-  db.prepare('INSERT OR IGNORE INTO usage(user_id, day) VALUES(?, ?)').run(user.id, day);
-  const row = db.prepare(`SELECT ${kind} AS used FROM usage WHERE user_id=? AND day=?`).get(user.id, day);
-  if (row.used + n > limit) return false;
-  db.prepare(`UPDATE usage SET ${kind} = ${kind} + ? WHERE user_id=? AND day=?`).run(n, user.id, day);
-  return true;
+  await db.prepare('INSERT INTO usage(user_id, day) VALUES(?, ?) ON CONFLICT (user_id, day) DO NOTHING').run(user.id, day);
+  const r = await db.prepare(`UPDATE usage SET ${kind} = ${kind} + ? WHERE user_id=? AND day=? AND ${kind} + ? <= ? RETURNING ${kind}`).run(n, user.id, day, n, limit);
+  return r.changes > 0;
 }
-export function refundQuota(user, kind, n = 1) {
+export async function refundQuota(user, kind, n = 1) {
   if (!KINDS.has(kind)) return;
-  db.prepare(`UPDATE usage SET ${kind} = MAX(0, ${kind} - ?) WHERE user_id=? AND day=?`).run(n, user.id, dayKey());
+  await db.prepare(`UPDATE usage SET ${kind} = GREATEST(0, ${kind} - ?) WHERE user_id=? AND day=?`).run(n, user.id, dayKey());
 }

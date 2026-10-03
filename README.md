@@ -2,7 +2,7 @@
 
 Node server that serves the Mbewu front end and adds:
 
-- **Accounts:** sign up, sign in, sign out, change password, delete account. Fields, analysis history and daily AI limits are stored per user in SQLite.
+- **Accounts:** sign up, sign in, sign out, change password, delete account. Fields, analysis history and daily AI limits are stored per user in Postgres.
 - **Weather:** `/api/weather` proxies [Open-Meteo](https://open-meteo.com/) (no key needed), cached for 15 minutes.
 - **Leaf photo diagnosis:** a vision model reads the photo, a text model writes advice in English, Swahili, Nyanja or Bemba.
 - **Drone imagery:** upload a field photo, a video, or a close-up. Includes a first-use onboarding and flight checklist.
@@ -15,19 +15,49 @@ Without an account, visitors can still use the sample leaves, the field map, the
 
 ```bash
 npm install
-cp .env.example .env     # add MISTRAL_API_KEY; consider INVITE_CODE for a pilot
-npm start                # http://localhost:3000
-npm test                 # 50 backend checks against mock Open-Meteo and Mistral
-npm run test:ui          # 26 checks driving the real front end in jsdom
+cp .env.example .env         # add MISTRAL_API_KEY; consider INVITE_CODE for a pilot
+docker compose up -d postgres  # local Postgres on :5432 (see docker-compose.yml)
+npm start                    # http://localhost:3000
+npm test                     # 51 backend checks against mock Open-Meteo and Mistral
+npm run test:ui              # 26 checks driving the real front end in jsdom
 ```
 
-Needs **Node 22.13 or newer** (it uses the built-in `node:sqlite`, which Node still marks experimental; the scripts hide that warning). Data lives in `DATA_DIR` (default `./data`). Back that folder up.
+Needs **Node 22.13 or newer** and a reachable **Postgres** via `DATABASE_URL` (see `.env.example`; `docker compose up -d postgres` gives you one). The tests need `DATABASE_URL` too and truncate all tables at the start of each run, so point it at a disposable database, not one with real data.
 
 Promote a user so they get higher daily limits (extension officer 3x, admin 5x):
 
 ```bash
 npm run set-role -- someone@example.com extension_officer
 ```
+
+## Run it with Docker
+
+```bash
+docker compose up --build        # Postgres + the app, http://localhost:3000
+```
+
+This builds the app from the `Dockerfile` (Node's built-in `node:sqlite` is gone now, so there's no native build step) and runs it alongside a `postgres:16-alpine` container, with `.env` loaded into the app container (`docker-compose.yml` overrides `DATABASE_URL` to point at the `postgres` service). To run just the image against a database elsewhere:
+
+```bash
+docker build -t mbewu .
+docker run -p 3000:3000 --env-file .env -e DATABASE_URL=postgres://... mbewu
+```
+
+## Deploy to Heroku
+
+Heroku dynos have an **ephemeral filesystem** - nothing written to local disk survives a restart (dynos restart at least once a day). That's why this app's accounts, fields and history live in Postgres, not a local file.
+
+```bash
+heroku create your-app-name
+heroku stack:set container                        # use heroku.yml + the Dockerfile to build
+heroku addons:create heroku-postgresql:essential-0 # sets DATABASE_URL for you
+heroku config:set MISTRAL_API_KEY=... TRUST_PROXY=1 ALLOW_SIGNUP=1
+# optional: INVITE_CODE, AGRODEALERS_JSON, DAILY_VISION_LIMIT, DAILY_TEXT_LIMIT, MAP_TILE_URL, ...
+git push heroku main
+heroku run npm run set-role -- you@example.com admin   # first admin account
+```
+
+`heroku.yml` tells Heroku to build `Dockerfile` and run `node server.js`. `TRUST_PROXY=1` is required behind Heroku's router so session cookies get marked `Secure` and rate limits see the real client IP (see `.env.example`). Heroku Postgres already requires TLS; `db.js` turns SSL on automatically whenever `NODE_ENV=production`, which Heroku sets for you.
 
 ## Add participating agrodealers
 
@@ -55,9 +85,9 @@ Done: passwords hashed with scrypt; random session tokens stored only as SHA-256
 
 - **No email verification or password reset.** There is no email service in this project. A user who forgets their password is locked out unless you reset it by hand. Add an email provider first if you open sign-up publicly.
 - **Sign-up reveals whether an email is registered** (it says so on a duplicate). Acceptable without email verification, but know it.
-- **Login lockout is in memory** and resets on restart. Fine for one server; use a shared store for several.
-- **Use HTTPS.** Put the app behind a TLS-terminating proxy and set `TRUST_PROXY=1` so cookies are marked Secure.
-- **Backups and retention.** Decide how long to keep history, and back up `DATA_DIR`.
+- **Login lockout is in memory** and resets on restart, and is per-dyno. Fine for one Heroku dyno; scaling to several means a locked-out attacker can just get routed to a fresh dyno. Use a shared store (e.g. Redis) if you scale web beyond 1.
+- **Use HTTPS.** Put the app behind a TLS-terminating proxy and set `TRUST_PROXY=1` so cookies are marked Secure. Heroku's router already terminates TLS for you.
+- **Backups and retention.** Decide how long to keep history, and back up the Postgres database (`heroku pg:backups:schedule` on Heroku).
 - **Privacy law.** You are storing names, emails, farm details and AI results. Zambia has a Data Protection Act (2021); check what it requires of you and publish a privacy notice. Photos are sent to Mistral (or your own server if self-hosted). Tell users.
 
 ## Models (unchanged)
@@ -66,7 +96,7 @@ Mistral deprecated `pixtral-12b-2409` on its hosted API (2 Dec 2025) and names M
 
 ## What was and was not tested
 
-Tested: every route and the front end, against local mocks. Not tested: the real Open-Meteo and Mistral services (this environment cannot reach them), real drone files, real video codecs, and real phones. Expect to adjust something on first run, most likely model IDs or the JSON the models return. The tile prompts are the part most worth tuning: run real drone photos of healthy and problem fields and check the flags with an agronomist before anyone relies on them.
+Tested: every route and the front end, against local mocks, and the Postgres schema/queries (schema creation, unique-email conflicts, cascading deletes, the atomic quota increment, `ON CONFLICT`) against an in-memory Postgres-compatible engine. **Not tested in this environment: `npm test` / `npm run test:ui` against a real Postgres server** - the sandbox this was built in has no Docker or Postgres installed, so run both yourself (`docker compose up -d postgres` then `npm test`) before deploying. Also not tested: the real Open-Meteo and Mistral services, real drone files, real video codecs, real phones, and the Docker image itself (no Docker available to build it here - `docker compose up --build` is the first real build it will see). Expect to adjust something on first run, most likely model IDs or the JSON the models return. The tile prompts are the part most worth tuning: run real drone photos of healthy and problem fields and check the flags with an agronomist before anyone relies on them.
 
 ## Drone rules
 
@@ -77,11 +107,13 @@ The onboarding tells users to check the rules with the Zambia Civil Aviation Aut
 ```
 server.js        Express app: accounts, fields, history, weather, diagnose, drone, chat
 auth.js          Password hashing, sessions, CSRF guard, login throttling
-db.js            SQLite schema
+db.js            Postgres schema and connection pool
 quota.js         Daily limits and refunds
 public/index.html  Frontend markup and external asset links
 public/css/app.css  Frontend styles and animations
 public/js/app.js    Frontend behavior and API integration
 scripts/set-role.js  Promote a user
-test/            smoke.js (backend), frontend.test.mjs (front end)
+test/            smoke.js (backend), frontend.test.mjs (front end) - both need DATABASE_URL
+Dockerfile, .dockerignore, docker-compose.yml  Container image and local Postgres for dev
+heroku.yml        Tells Heroku to build the Dockerfile and run the app (needs `heroku stack:set container`)
 ```

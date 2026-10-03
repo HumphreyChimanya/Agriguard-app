@@ -25,24 +25,24 @@ export const DUMMY_HASH = await hashPassword(crypto.randomBytes(12).toString('he
 const DAY = 86_400_000, LIFETIME = 14 * DAY;
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
-export function createSession(userId) {
+export async function createSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
-  db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)').run(sha(token), userId, now + LIFETIME, now);
+  await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)').run(sha(token), userId, now + LIFETIME, now);
   return token;
 }
-export function deleteSession(token) {
-  if (token) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha(token));
+export async function deleteSession(token) {
+  if (token) await db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha(token));
 }
-export function deleteUserSessions(userId) {
-  db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
+export async function deleteUserSessions(userId) {
+  await db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
 }
-export function sessionUser(token) {
+export async function sessionUser(token) {
   if (!token || token.length > 100) return null;
-  const row = db.prepare('SELECT s.token_hash AS th, s.expires_at AS exp, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash=?').get(sha(token));
+  const row = await db.prepare('SELECT s.token_hash AS th, s.expires_at AS exp, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash=?').get(sha(token));
   if (!row) return null;
-  if (row.exp < Date.now()) { deleteSession(token); return null; }
-  if (row.exp - Date.now() < LIFETIME / 2) db.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now() + LIFETIME, row.th);
+  if (Number(row.exp) < Date.now()) { await deleteSession(token); return null; }
+  if (Number(row.exp) - Date.now() < LIFETIME / 2) await db.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now() + LIFETIME, row.th);
   return row;
 }
 export const publicUser = (u) => ({
@@ -65,11 +65,10 @@ export const setSessionCookie = (req, res, token) => res.cookie(COOKIE, token, {
 export const clearSessionCookie = (req, res) => res.clearCookie(COOKIE, cookieOpts(req));
 
 /* ---- middleware ---- */
-export function attachUser(req, _res, next) {
+export async function attachUser(req, res, next) {
   const t = parseCookies(req.headers.cookie || '')[COOKIE];
   req.sessionToken = t || null;
-  req.user = sessionUser(t);
-  next();
+  try { req.user = await sessionUser(t); next(); } catch (e) { next(e); }
 }
 export function requireAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Please sign in to continue.' });
@@ -105,7 +104,7 @@ export function throttleFail(key) {
 }
 export const throttleClear = (key) => fails.delete(key);
 setInterval(() => { for (const [k, f] of fails) if (Date.now() - f.first > WINDOW) fails.delete(k); }, WINDOW).unref();
-setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()), 3_600_000).unref();
+setInterval(() => { db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()).catch((e) => console.error('[sessions cleanup]', e.message)); }, 3_600_000).unref();
 
 /* ---- password rules ---- */
 const COMMON = new Set(['password', '12345678', '123456789', 'qwertyui', 'password1', 'iloveyou', 'zambia123', 'lusaka123', '11111111', 'abcd1234']);
