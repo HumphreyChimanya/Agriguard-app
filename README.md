@@ -57,7 +57,7 @@ git push heroku main
 heroku run npm run set-role -- you@example.com admin   # first admin account
 ```
 
-`heroku.yml` tells Heroku to build `Dockerfile` and run `node server.js`. `TRUST_PROXY=1` is required behind Heroku's router so session cookies get marked `Secure` and rate limits see the real client IP (see `.env.example`). Heroku Postgres already requires TLS; `db.js` turns SSL on automatically whenever `NODE_ENV=production`, which Heroku sets for you.
+`heroku.yml` tells Heroku to build `Dockerfile` and run `node server.js`. `TRUST_PROXY=1` is required behind Heroku's router so session cookies get marked `Secure` and rate limits see the real client IP (see `.env.example`). Heroku Postgres already requires TLS; `db.js` turns SSL on automatically when it detects Heroku's `DYNO` variable, which every dyno has. Running the same Docker image locally (even with `NODE_ENV=production`, which the `Dockerfile` sets) talks to Postgres without SSL unless you set `PGSSLMODE=require` yourself.
 
 ## Add participating agrodealers
 

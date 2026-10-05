@@ -6,7 +6,9 @@ if (!connectionString) {
   throw new Error('DATABASE_URL is required, e.g. postgres://user:pass@localhost:5432/mbewu. See .env.example.');
 }
 // Heroku Postgres requires SSL but presents a cert that isn't in Node's CA store.
-const useSsl = process.env.PGSSLMODE !== 'disable' && (process.env.NODE_ENV === 'production' || /sslmode=require/.test(connectionString));
+// Detected via DYNO (Heroku sets this on every dyno), not NODE_ENV=production - the
+// Dockerfile also sets NODE_ENV=production for a plain local/Docker Postgres with no SSL.
+const useSsl = process.env.PGSSLMODE !== 'disable' && (Boolean(process.env.DYNO) || process.env.PGSSLMODE === 'require' || /sslmode=require/.test(connectionString));
 export const pool = new Pool({
   connectionString,
   max: Number(process.env.PG_POOL_MAX || 10),
