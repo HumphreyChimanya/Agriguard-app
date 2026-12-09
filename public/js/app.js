@@ -3,7 +3,9 @@ const store={get(k,d){try{const v=localStorage.getItem('mbewu:'+k);return v?JSON
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const hash=s=>{let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0};
 const mulberry=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
-let toastT;function toast(m){const t=query('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),3200)}
+let toastT,toastO={};function toast(m,o={}){const t=query('#toast'),prev=toastO;toastO=o;clearTimeout(toastT);if(prev.onTimeout&&!prev.done){prev.done=true;prev.onTimeout()}t.textContent=m;
+  if(o.action){const b=document.createElement('button');b.type='button';b.textContent=o.action;b.onclick=()=>{clearTimeout(toastT);o.done=true;t.classList.remove('show');o.onAction&&o.onAction()};t.append(b)}
+  t.classList.toggle('has-action',!!o.action);t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>{t.classList.remove('show');if(o.onTimeout&&!o.done){o.done=true;o.onTimeout()}},o.ms||3200)}
 
 /* ---------- theme ---------- */
 const prefersDark=()=>{try{return matchMedia('(prefers-color-scheme: dark)').matches}catch(e){return false}};
@@ -11,7 +13,7 @@ const prefersReducedMotion=()=>{try{return matchMedia('(prefers-reduced-motion: 
 function applyTheme(t){
   if(t)document.documentElement.setAttribute('data-theme',t);else document.documentElement.removeAttribute('data-theme');
   const dark=t?t==='dark':prefersDark();
-  query('#themeIcon').textContent=dark?'☀️':'🌙';query('#themeLabel').textContent=dark?'Light':'Dark';
+  query('#themeIcon').innerHTML=`<svg class="ico" viewBox="0 0 24 24">${dark?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>':'<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>'}</svg>`;query('#themeLabel').textContent=dark?'Light':'Dark';
   query('#dealerMap').classList.toggle('map-dark',dark);
 }
 let theme=store.get('theme',null);applyTheme(theme);
@@ -40,11 +42,12 @@ async function api(path,opt={}){
 }
 function setUsage(u){if(!u)return;API.usage=u;renderUsageMeters();updateCost()}
 async function loadWeather(){
+  API.wxLoading=true;renderDash();
   try{API.wx=await api(`/api/weather?lat=${API.loc.lat}&lon=${API.loc.lon}`);
     const d=API.wx.days.slice(0,5).map(x=>x.et0).filter(x=>typeof x==='number');
     if(d.length){const et=d.reduce((a,b)=>a+b,0)/d.length;if(et>=3&&et<=8){query('#pEt').value=Math.round(et*2)/2;}}
   }catch(e){API.wx=null}
-  renderDash();
+  API.wxLoading=false;renderDash();
 }
 function updatePestBanner(){
   query('#pestBanner').innerHTML=API.ai?`<b>Live AI.</b> Photos you add are shrunk on your device, then sent to this app's server and analysed by ${esc(API.models.vision)} (image) and ${esc(API.models.text)} (advice).${API.user?'':' <b>Sign in</b> to use it.'} The five sample leaves are illustrations and still use demo results.`:`<b>Demo mode.</b> The AI backend is not configured, so results are simulated from a fixed set of five examples. Your photo stays in this browser and is not analyzed.`;
@@ -63,6 +66,7 @@ async function afterAuth(r){
   renderDash();
   if(!query('#v-drone').hidden)renderDrone();
   if(!query('#v-acct').hidden)renderAcct();
+  if(!query('#v-market').hidden)loadMarket();
 }
 function setUser(u){
   if(u)return;
@@ -70,21 +74,40 @@ function setUser(u){
   renderAcctBtn();updatePestBanner();renderDash();
   if(!query('#v-drone').hidden)renderDrone();
   if(!query('#v-acct').hidden)renderAcct();
+  if(!query('#v-market').hidden)loadMarket();
 }
 const eroClass=a=>a<5?['low','Low']:a<15?['moderate','Moderate']:a<30?['high','High']:['severe','Severe'];
 const pillE=a=>{if(a==null)return '–';const c=eroClass(a);return `<span class="pill ${c[0]}"><i></i>${c[1]} · ${a.toFixed(1)} t/ha/yr</span>`};
 
 /* ---------- navigation ---------- */
-const NAV=[['dash','Overview','Home'],['map','Field map','Map'],['dealers','Agrodealers','Partners'],['pest','Pest and disease','Scan'],['drone','Drone imagery','Drone'],['plan','Yield and water','Plan'],['ask','Agronomist','Ask'],['sec','Security and models','Setup']];
-query('#nav').innerHTML=NAV.map(n=>`<button data-nav="${n[0]}"><span class="long">${n[1]}</span><span class="short">${n[2]}</span></button>`).join('');
+const NAV=[['dash','Overview','Home'],['map','Field map','Map'],['dealers','Agrodealers','Partners'],['market','Marketplace','Market'],['pest','Pest and disease','Scan'],['drone','Drone imagery','Drone'],['plan','Yield and water','Plan'],['ask','Agronomist','Ask'],['sec','Security and models','Setup']];
+const ICO={
+  dash:'<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  map:'<path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
+  dealers:'<path d="M3 9.5 4.5 4h15L21 9.5"/><path d="M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8M10 20v-5h4v5"/>',
+  market:'<path d="M5 8h14l-1.3 11.2a2 2 0 0 1-2 1.8H8.3a2 2 0 0 1-2-1.8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>',
+  pest:'<path d="M11 20A7 7 0 0 1 4 13c0-5 4-9 16-10-1 12-5 16-10 16"/><path d="M4 21c3-5 6-8 10-10"/>',
+  drone:'<circle cx="5.5" cy="5.5" r="2.5"/><circle cx="18.5" cy="5.5" r="2.5"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="m7.5 7.5 2 2M16.5 7.5l-2 2M7.5 16.5l2-2M16.5 16.5l-2-2"/>',
+  plan:'<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/><path d="M9 15a3 3 0 0 0 3 3"/>',
+  ask:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/>',
+  sec:'<path d="M12 3 5 6v5.5c0 4.3 3 8 7 9.5 4-1.5 7-5.2 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>'};
+const icon=(k,c='')=>`<svg class="ico ${c}" viewBox="0 0 24 24" aria-hidden="true">${ICO[k]||k}</svg>`;
+query('#nav').innerHTML=NAV.map(n=>`<button data-nav="${n[0]}">${icon(n[0])}<span class="long">${n[1]}</span><span class="short">${n[2]}</span></button>`).join('');
+document.addEventListener('click',e=>{const b=e.target.closest('[data-goto]');if(!b)return;const[v,anchor]=b.dataset.goto.split('#');if(query('#v-'+v).hidden)go(v);if(anchor){const el=query('#'+anchor);el.scrollIntoView({behavior:prefersReducedMotion()?'auto':'smooth',block:'start'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')}});
 const VIEWS=[...NAV.map(n=>n[0]),'acct'];
+queryAll('.vh').forEach(h=>h.insertAdjacentHTML('afterbegin','<p class="tag"></p>'));
+function updateTags(){const{lat,lon}=API.loc,d=new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+  const t=`${API.loc.name==='Lusaka'?'Lusaka':'Your location'} · ${Math.abs(lat).toFixed(2)}° ${lat<0?'S':'N'}, ${Math.abs(lon).toFixed(2)}° ${lon<0?'W':'E'} · ${d}`;
+  queryAll('.vh .tag').forEach(x=>x.textContent=t)}
 function go(v){
   VIEWS.forEach(x=>{query('#v-'+x).hidden=x!==v});
   queryAll('#nav button').forEach(b=>b.getAttribute('data-nav')===v?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   window.scrollTo(0,0);
+  const nb=query(`#nav [data-nav="${v}"]`);if(nb&&nb.scrollIntoView&&matchMedia('(max-width:860px)').matches)nb.scrollIntoView({inline:'center',block:'nearest'});
   if(v==='dash')renderDash();
   if(v==='plan')updatePlan();
   if(v==='dealers')loadDealers();
+  if(v==='market')loadMarket();
   if(v==='sec')renderSec();
   if(v==='drone')renderDrone();
   if(v==='acct')renderAcct();
@@ -93,41 +116,65 @@ query('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if
 
 /* ---------- 1 dashboard ---------- */
 function seasonSVG(){
-  const W=720,H=190,pad=10,base=140,names=['Oct','Nov','Dec','Jan','Feb','Mar','Apr'],len=[31,30,31,31,28,31,30],rain=[30,95,185,220,170,100,25],total=212,sc=(W-2*pad)/total;
-  let s=`<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">`;
-  const b0=pad+50*sc,b1=pad+80*sc;
-  s+=`<rect x="${b0}" y="26" width="${b1-b0}" height="${base-26}" fill="${css('--maize')}" opacity=".28"/>`;
-  s+=`<text x="${(b0+b1)/2}" y="18" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--ink)">Maize planting window</text>`;
+  const cw=(query('#season')&&query('#season').clientWidth)||760,W=Math.round(Math.max(340,Math.min(760,cw))),H=Math.round(Math.min(390,Math.max(280,W*.55))),L=36,R=8,top=64,base=H-40,names=['Oct','Nov','Dec','Jan','Feb','Mar','Apr'],len=[31,30,31,31,28,31,30],rain=[30,95,185,220,170,100,25],total=212,sc=(W-L-R)/total,max=250,yv=v=>base-v/max*(base-top);
+  let s=`<svg viewBox="0 0 ${W} ${H}" aria-hidden="true" style="font-family:var(--fm)">`;
+  [0,50,100,150,200,250].forEach(v=>{s+=`<line x1="${L}" x2="${W-R}" y1="${yv(v)}" y2="${yv(v)}" style="stroke:var(--line)" stroke-width="1" ${v?'stroke-dasharray="3 4"':''}/><text x="${L-8}" y="${yv(v)+4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}</text>`});
+  const b0=L+50*sc,b1=L+80*sc;
+  s+=`<rect x="${b0}" y="${top-14}" width="${b1-b0}" height="${base-top+14}" rx="4" style="fill:var(--maize)" opacity=".14"/><rect x="${b0}" y="${top-14}" width="${b1-b0}" height="2" style="fill:var(--maize)"/>`;
   let c=0;
-  names.forEach((n,i)=>{const h=rain[i]/230*90,x=pad+c*sc;
-    s+=`<rect x="${x+1}" y="${base-h}" width="${len[i]*sc-2}" height="${h}" rx="3" style="fill:var(--water)"/>`;
-    s+=`<text x="${x+len[i]*sc/2}" y="${base-h-5}" text-anchor="middle" font-size="12" style="fill:var(--muted)">${rain[i]}</text>`;
-    s+=`<text x="${x+len[i]*sc/2}" y="${base+18}" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--ink)">${n}</text>`;c+=len[i]});
-  s+=`<line x1="${pad}" x2="${W-pad}" y1="${base}" y2="${base}" style="stroke:var(--line)" stroke-width="1.5"/>`;
+  names.forEach((n,i)=>{const x=L+c*sc,w=len[i]*sc,bw=Math.min(54,w*.62),bx=x+(w-bw)/2,y=yv(rain[i]);
+    s+=`<path d="M${bx} ${base}V${y+4}q0-4 4-4h${bw-8}q4 0 4 4V${base}z" style="fill:var(--water)"/>`;
+    s+=`<text x="${x+w/2}" y="${y-8}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${rain[i]}</text>`;
+    s+=`<text x="${x+w/2}" y="${base+22}" text-anchor="middle" font-size="12" style="fill:var(--muted);font-family:var(--fb)">${n}</text>`;c+=len[i]});
   const now=new Date(),m=now.getMonth();let y=m>=9?now.getFullYear():now.getFullYear()-1,off=Math.round((now-new Date(y,9,1))/864e5),lab='Today';
   if(m>=4&&m<=8){off=0;lab='Today, off-season'}off=Math.max(0,Math.min(total,off));
-  const tx=pad+off*sc,anchor=off>150?'end':'start',dx=off>150?-6:6;
-  s+=`<line x1="${tx}" x2="${tx}" y1="30" y2="${base+4}" style="stroke:var(--ink)" stroke-width="2" stroke-dasharray="4 3"/><text x="${tx+dx}" y="44" text-anchor="${anchor}" font-size="12.5" font-weight="700" style="fill:var(--ink)">${lab}</text>`;
-  s+=`<text x="${pad}" y="${H-6}" font-size="12" style="fill:var(--muted)">Bars show mm of rain in a typical month.</text></svg>`;
+  const tx=L+off*sc,lw=lab.length*7.2+16,lx=Math.max(L,Math.min(W-R-lw,tx-lw/2));
+  s+=`<line x1="${tx}" x2="${tx}" y1="${top+20}" y2="${base}" style="stroke:var(--ink)" stroke-width="1.5" stroke-dasharray="4 3"/><circle cx="${tx}" cy="${base}" r="4" style="fill:var(--ink)"/>`;
+  s+=`<rect x="${lx}" y="${top+2}" width="${lw}" height="20" rx="4" style="fill:var(--ink)"/><text x="${lx+lw/2}" y="${top+16}" text-anchor="middle" font-size="11.5" font-weight="500" style="fill:var(--panel)">${lab}</text>`;
+  s+=`<text x="${(b0+b1)/2}" y="${top-24}" text-anchor="middle" font-size="11.5" style="fill:var(--warn);font-family:var(--fb)">Maize planting window</text></svg>`;
   return s;
 }
+const WXI={sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  part:'<path d="M8 3v1.5M3.5 8H5M4.8 4.8l1 1M11.2 4.8l-1 1"/><path d="M5.6 11a3.5 3.5 0 1 1 6.2-3"/><path d="M17.5 20H9a4 4 0 1 1 .8-7.9A5 5 0 0 1 19.4 14 3 3 0 0 1 17.5 20z"/>',
+  cloud:'<path d="M17.5 19H8a5 5 0 1 1 1.1-9.9A6 6 0 0 1 20.4 12 3.5 3.5 0 0 1 17.5 19z"/>',
+  rain:'<path d="M17.5 15H8a5 5 0 1 1 1.1-9.9A6 6 0 0 1 20.4 8 3.5 3.5 0 0 1 17.5 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
+  haze:'<path d="M3 9h13a3 3 0 1 0-3-3M3 14h17M5 19h10M18 19h1"/>'};
+const wxKind=l=>{l=String(l||'').toLowerCase();return /rain|drizzle|shower|storm|thunder/.test(l)?'rain':/partly/.test(l)?'part':/cloud|overcast/.test(l)?'cloud':/fog|haz|mist|dust/.test(l)?'haze':'sun'};
+const ALI={bad:'<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',warn:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16h.01"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>'};
+let seasonW=0;addEventListener('resize',()=>{const w=query('#season').clientWidth;if(w&&Math.abs(w-seasonW)>40&&!query('#v-dash').hidden){seasonW=w;query('#season').innerHTML=seasonSVG()}});
 function renderDash(){
   query('#season').innerHTML=seasonSVG();
+  updateTags();
   const f=state.fields,ha=f.reduce((a,x)=>a+x.ha,0),ms=f.filter(x=>x.moisture!=null),mo=ms.reduce((a,x)=>a+x.moisture,0)/(ms.length||1),risk=f.filter(x=>x.erosion>=15).length;
-  query('#stats').innerHTML=`<div><dd>${f.length}</dd><dt>Fields</dt></div><div><dd>${ha.toFixed(1)}<small>ha</small></dd><dt>Total area</dt></div><div><dd>${ms.length?mo.toFixed(0)+'<small>%</small>':'–'}</dd><dt>Average soil moisture</dt></div><div><dd>${risk}</dd><dt>Fields at high erosion risk</dt></div>${API.wx&&API.wx.soilMoisturePct!=null?`<div><dd>${API.wx.soilMoisturePct.toFixed(0)}<small>%</small></dd><dt>Topsoil moisture (weather model)</dt></div>`:''}`;
+  const farmN=API.user&&API.user.farmName?API.user.farmName:API.user?'My farm':'Sample farm';query('.side-foot b').textContent=farmN;query('.farm-av').textContent=farmN.split(/\s+/).map(w=>w[0]).join('').slice(0,2).toUpperCase();
+  query('.side-foot small').textContent=`${API.user?'':'Lusaka · '}${f.length} field${f.length===1?'':'s'} · ${ha.toFixed(1)} ha`;
+  const GOTO={fields:['dash#fieldsCard','View fields'],area:['map','Open field map'],drop:['plan','Plan irrigation'],warn:['map','Check erosion'],soil:['plan','Plan irrigation']};
+  const kpi=(k,tone,v,unit,label,sub,bar)=>`<button type="button" class="kpi ${tone}" data-goto="${GOTO[k][0]}"><span class="kpi-l">${label}</span><span class="kpi-v">${v}${unit?`<small>${unit}</small>`:''}</span><span class="kpi-sub">${sub}</span><span class="kpi-go">${GOTO[k][1]}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></button>`;
+  const crops=[...new Set(f.map(x=>x.crop))];
+  query('#stats').innerHTML=kpi('fields','g',f.length,'','Fields',crops.length?`${crops.length} crop${crops.length>1?'s':''}: ${esc(crops.slice(0,3).join(', '))}`:'None mapped yet')
+    +kpi('area','b',ha.toFixed(1),'ha','Total area',f.length?`Largest: ${esc(f.reduce((a,x)=>x.ha>a.ha?x:a).name)}`:'Map a field to begin')
+    +kpi('drop',ms.length&&mo<20?'y':'b',ms.length?mo.toFixed(0):'–',ms.length?'%':'','Average soil moisture',ms.length?(mo<20?'Below 20%, topsoil is dry':'Enough for planting'):'No readings',ms.length?mo/40*100:null)
+    +kpi('warn',risk?'r':'g',risk,'','High erosion risk',risk?'Over 15 t/ha/yr soil loss':'All fields within limits')
+    +(API.wx&&API.wx.soilMoisturePct!=null?kpi('soil','b',API.wx.soilMoisturePct.toFixed(0),'%','Topsoil moisture','From the weather model',API.wx.soilMoisturePct):'');
   const sample=[[34,17,0,'Dry',null],[35,18,0,'Hazy',null],[35,18,0,'Dry',null],[33,19,2,'Cloud',null],[34,18,0,'Dry',null]];
   const live=API.wx&&API.wx.days&&API.wx.days.length>=5;
+  query('.card-wx').setAttribute('aria-busy',API.wxLoading?'true':'false');query('.card-wx').classList.toggle('loading',!!API.wxLoading);
   const wx=live?API.wx.days.slice(0,5).map(x=>[Math.round(x.hi),Math.round(x.lo),Math.round((x.rain||0)*10)/10,x.label,x.date]):sample;
-  query('#wxNote').innerHTML=live?`Live forecast for ${esc(API.loc.name)}. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>${API.wx.stale?' (saved copy, service unreachable)':''}.`:'Sample forecast, not live data.';
-  query('#days').innerHTML=wx.map((w,i)=>{const d=w[4]?new Date(w[4]+'T12:00:00'):(()=>{const t=new Date();t.setDate(t.getDate()+i);return t})();return `<div class="day"><b>${i?d.toLocaleDateString('en-GB',{weekday:'short'}):'Today'}</b><div class="t">${w[0]}°</div><div class="muted">${w[1]}° low</div><div class="r">${w[2]} mm</div><div class="muted">${esc(w[3])}</div></div>`}).join('');
+  query('#wxNote').innerHTML=API.wxLoading?`Loading the live forecast for ${esc(API.loc.name)}…`:live?`Live forecast for ${esc(API.loc.name)}. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>${API.wx.stale?' (saved copy, service unreachable)':''}.`:'Sample forecast, not live data.';
+  const tMin=Math.min(...wx.map(w=>w[1])),tMax=Math.max(...wx.map(w=>w[0])),span=Math.max(1,tMax-tMin);
+  query('#days').innerHTML=wx.map((w,i)=>{const d=w[4]?new Date(w[4]+'T12:00:00'):(()=>{const t=new Date();t.setDate(t.getDate()+i);return t})(),k=wxKind(w[3]);
+    if(!i)return `<div class="day today"><div class="today-l"><b>Today</b><div class="t">${w[0]}°<small>/ ${w[1]}°</small></div><div class="muted">${esc(w[3])} · ${w[2]} mm rain</div></div><svg class="wxi ${k}" viewBox="0 0 24 24" aria-hidden="true">${WXI[k]}</svg></div>`;
+    return `<div class="day"><b>${d.toLocaleDateString('en-GB',{weekday:'short'})}</b><svg class="wxi ${k}" viewBox="0 0 24 24" aria-hidden="true">${WXI[k]}</svg><span class="muted cond">${esc(w[3])}</span><span class="r">${w[2]} mm</span><span class="trange"><span class="lo">${w[1]}°</span><span class="tbar"><i style="left:${(w[1]-tMin)/span*100}%;right:${(tMax-w[0])/span*100}%"></i></span><span class="hi">${w[0]}°</span></span></div>`}).join('');
   const rain5=wx.reduce((a,w)=>a+w[2],0);
   const al=[];
-  f.filter(x=>x.erosion>=15).forEach(x=>al.push(['bad',`${esc(x.name)}: erosion risk is ${eroClass(x.erosion)[1].toLowerCase()}`,`About ${x.erosion.toFixed(1)} t/ha/yr. Open the field map to test contour ridges before planting.`]));
+  f.filter(x=>x.erosion>=15).forEach(x=>al.push(['bad',`${esc(x.name)}: erosion risk is ${eroClass(x.erosion)[1].toLowerCase()}`,`About ${x.erosion.toFixed(1)} t/ha/yr. Test contour ridges on the field map before planting.`,'map','Open field map']));
   al.push(rain5<5?['warn','Little rain in the next five days',(live?'Forecast total is '+rain5.toFixed(1)+' mm. ':'')+'Keep seed dry and wait for the rains to establish before planting.']:['info','Rain in the next five days',`About ${rain5.toFixed(0)} mm forecast. Check that it is a steady pattern before planting, not a single early shower.`]);
-  if(!Object.values(state.packs).some(Boolean))al.push(['info','No offline model saved','Save Ministral-3B under Security and models so advice works without signal.']);
-  al.push(['info','Scouting reminder','Check the dambo garden for whitefly and early blight before irrigating.']);
-  query('#alerts').innerHTML=al.map(a=>`<li class="${a[0]}"><b>${a[1]}</b>${a[2]}</li>`).join('');
-  query('#ftable').innerHTML=!f.length?'<tr><td colspan="6" class="muted">No fields yet. Draw a boundary in Field map and choose Add to my fields.</td></tr>':f.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.crop)}</td><td class="n">${x.ha.toFixed(1)}</td><td class="n">${x.moisture==null?'–':x.moisture+'%'}</td><td>${pillE(x.erosion)}</td><td>${x.id?`<button class="btn ghost sm" data-rm="${x.id}">Remove</button>`:''}</td></tr>`).join('');
+  if(!Object.values(state.packs).some(Boolean))al.push(['info','No offline model saved','Save Ministral-3B so advice works without signal.','sec','Save a model']);
+  al.push(['info','Scouting reminder','Check the dambo garden for whitefly and early blight before irrigating.','pest','Check a leaf']);
+  query('#alerts').innerHTML=al.map(a=>`<li class="${a[0]}"><span class="al-i"><svg viewBox="0 0 24 24" aria-hidden="true">${ALI[a[0]]}</svg></span><span><b>${a[1]}</b>${a[2]}${a[3]?`<button type="button" class="al-act" data-goto="${a[3]}">${a[4]}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>`:''}</span></li>`).join('');
+  const nb=al.filter(a=>a[0]!=='info').length;
+  query('#alertCount').textContent=`${al.length} active${nb?` · ${nb} need${nb===1?'s':''} attention`:''}`;
+  query('#ftable').innerHTML=!f.length?'<tr><td colspan="6"><div class="empty"><b>No fields yet</b><span class="muted">Draw a boundary on the field map, then choose Add to my fields.</span><button type="button" class="btn sm" data-goto="map">Map your first field</button></div></td></tr>':f.map(x=>`<tr><td><span class="fname">${esc(x.name)}</span></td><td><span class="crop">${esc(x.crop)}</span></td><td class="n">${x.ha.toFixed(1)}</td><td>${x.moisture==null?'–':`<span class="mbar${x.moisture<15?' dry':''}">${x.moisture}%</span>`}</td><td>${x.erosion==null?'–':`<span class="pill ${eroClass(x.erosion)[0]}"><i></i>${eroClass(x.erosion)[1]}</span><span class="ero-v">${x.erosion.toFixed(1)} t/ha/yr</span>`}</td><td class="n">${x.id?`<button class="btn ghost sm" data-rm="${x.id}" aria-label="Remove ${esc(x.name)}">Remove</button>`:''}</td></tr>`).join('');
 }
 
 /* ---------- 2 agrodealers ---------- */
@@ -136,7 +183,7 @@ function dealerActions(d){
   const phone=d.phone?`<a class="btn ghost sm" href="tel:${esc(d.phone)}">Call dealer</a>`:'';
   const wa=d.whatsapp?`<a class="btn ghost sm" href="https://wa.me/${d.whatsapp.replace(/\D/g,'')}" target="_blank" rel="noopener">WhatsApp</a>`:'';
   const email=d.email?`<a class="btn ghost sm" href="mailto:${esc(d.email)}">Email</a>`:'';
-  return `${phone}${wa}${email}<a class="btn sm" href="${esc(d.directionsUrl)}" target="_blank" rel="noopener">Directions</a>`;
+  return `${phone}${wa}${email}<a class="btn ghost sm" href="${esc(d.directionsUrl)}" target="_blank" rel="noopener">Directions</a>`;
 }
 function dealerCard(d){
   const selected=DEALER_UI.selected===d.id?' selected':'';
@@ -187,6 +234,164 @@ async function loadDealers(){
 query('#dealerRadius').onchange=loadDealers;
 query('#dealerList').addEventListener('click',e=>{const card=e.target.closest('[data-dealer-card]');if(card&&!e.target.closest('a')){DEALER_UI.selected=card.dataset.dealerCard;renderDealers()}});
 query('#dealerLocate').onclick=()=>{if(!navigator.geolocation){toast('Location is not available in this browser.');return}navigator.geolocation.getCurrentPosition(p=>{API.loc={lat:+p.coords.latitude.toFixed(4),lon:+p.coords.longitude.toFixed(4),name:'your location'};loadDealers();toast('Partner search updated for your location')},()=>toast('Location permission was not granted. Showing Lusaka.'),{timeout:10000})};
+
+/* ---------- marketplace ---------- */
+const MK={items:[],inactive:[],kind:'',cat:'',q:'',loading:false,error:'',pending:null,fkind:'sell'};
+const MK_CAT={produce:'Produce',inputs:'Seed and inputs',equipment:'Equipment',livestock:'Livestock'};
+const MK_KG={kg:1,'50 kg bag':50,'90 kg bag':90,tonne:1000};
+const kwacha=n=>'K\u202f'+(n>=100?Math.round(n).toLocaleString('en-GB'):n.toLocaleString('en-GB',{maximumFractionDigits:2}));
+const qtyFmt=(q,u)=>`${q.toLocaleString('en-GB',{maximumFractionDigits:2})}${/^\d/.test(u)?' ×':''} ${q===1||u==='kg'||u==='head'?u:u+'s'}`;
+function ago(iso){const d=(Date.now()-new Date(iso))/864e5;return d<1/24?'just now':d<1?`${Math.round(d*24)} h ago`:d<2?'yesterday':`${Math.floor(d)} days ago`}
+function mkFiltered(){const q=MK.q.toLowerCase();return MK.items.filter(l=>(!MK.kind||l.kind===MK.kind)&&(!MK.cat||l.category===MK.cat)&&(!q||(l.product+' '+l.location+' '+l.notes).toLowerCase().includes(q)))}
+function mkContact(l){
+  if(l.mine)return `<button class="btn ghost sm" data-mk-sold="${l.id}">Mark as sold</button><button class="btn ghost sm" data-mk-rm="${l.id}">Remove</button>`;
+  if(!API.user)return `<button class="btn ghost sm" data-mk-signin>Sign in to see contact</button>`;
+  const tel=String(l.phone||'').replace(/[^\d+]/g,''),wa=tel.replace(/\D/g,'').replace(/^0/,'260');
+  const msg=encodeURIComponent(`Hello, I saw your Agriguard listing: ${l.kind==='sell'?'':'wanted '}${l.product}, ${qtyFmt(l.qty,l.unit)}.`);
+  return `<a class="btn ghost sm" href="tel:${esc(tel)}">Call</a><a class="btn ghost sm" href="https://wa.me/${wa}?text=${msg}" target="_blank" rel="noopener">WhatsApp</a>${API.user.role==='admin'?`<button class="btn ghost sm" data-mk-rm="${l.id}">Take down</button>`:''}`;
+}
+function mkRow(l){
+  const price=l.price!=null?`<b class="mk-price">${kwacha(l.price)}</b><small>per ${esc(l.unit)}</small>`:`<b class="mk-price open">Open to offers</b>`;
+  const report=l.mine||API.user?.role==='admin'?'':l.reported?`<span class="mk-rep done">Reported</span>`:`<button class="mk-rep" data-mk-report="${l.id}" aria-label="Report ${esc(l.product)} listing">Report</button>`;
+  const who=l.mine?'You':esc(l.seller)+(l.sellerRole==='extension_officer'?' · extension officer':'');
+  return `<article class="mk-item" data-mk="${l.id}">
+    <div class="mk-main">
+      <p class="mk-k ${l.kind}">${l.kind==='sell'?'For sale':'Wanted'} · ${esc(MK_CAT[l.category]||l.category)}</p>
+      <h3>${esc(l.product)}</h3>
+      <p class="mk-meta">${esc(qtyFmt(l.qty,l.unit))} · ${esc(l.location)} · ${who} · ${ago(l.createdAt)}</p>
+      ${l.notes?`<p class="mk-notes">${esc(l.notes)}</p>`:''}
+      <div class="toolbar">${mkContact(l)}</div>
+    </div>
+    <div class="mk-p">${price}${report}</div>
+  </article>`;
+}
+function renderMarket(){
+  queryAll('#mkKind button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===MK.kind));
+  const list=query('#mkList');list.setAttribute('aria-busy',MK.loading);
+  if(MK.loading&&!MK.items.length)list.innerHTML='<p class="muted">Loading listings…</p>';
+  else if(MK.error)list.innerHTML=`<div class="dealer-empty">Could not load the marketplace. ${esc(MK.error)} <button class="btn ghost sm" data-mk-retry style="margin-left:8px">Try again</button></div>`;
+  else{
+    const rows=mkFiltered();
+    list.innerHTML=rows.length?rows.map(mkRow).join(''):MK.items.length
+      ?`<div class="empty"><b>No listings match</b><span class="muted small">Try another word or category.</span><button class="btn ghost sm" data-mk-clear>Clear filters</button></div>`
+      :`<div class="empty"><b>No listings yet</b><span class="muted small">Post what you have to sell or what you need, and nearby farmers can call you.</span><button class="btn" data-mk-new>Post the first listing</button></div>`;
+  }
+  renderMarketPrices();renderMarketMine();renderMarketReports();
+}
+function renderMarketPrices(){
+  const g={};MK.items.forEach(l=>{if(l.kind!=='sell'||l.price==null||!MK_KG[l.unit])return;const k=l.product.trim().toLowerCase();(g[k]=g[k]||{name:l.product.trim(),v:[]}).v.push(l.price/MK_KG[l.unit])});
+  const rows=Object.values(g).sort((a,b)=>b.v.length-a.v.length).slice(0,6);
+  const box=query('#mkPrices');
+  if(!rows.length){box.innerHTML='<p class="small muted mk-noprice">Prices show here once farmers post sale listings priced by weight.</p>';return}
+  box.innerHTML=rows.map(r=>{const v=r.v.sort((a,b)=>a-b),lo=v[0],hi=v[v.length-1],md=v.length%2?v[(v.length-1)/2]:(v[v.length/2-1]+v[v.length/2])/2;
+    // Each bar spans half to one and a half times its own median, so a narrow spread is still visible.
+    const a=Math.min(lo,md*.5),z=Math.max(hi,md*1.5),pc=x=>((x-a)/(z-a)*100).toFixed(1);
+    return `<div class="mk-pr"><div class="mk-pr-h"><span>${esc(r.name)}</span><b>${kwacha(md)}<small>/kg</small></b></div>
+      <div class="mk-pr-t" role="img" aria-label="${esc(r.name)}: ${kwacha(lo)} to ${kwacha(hi)} per kg, median ${kwacha(md)}, ${v.length} listing${v.length===1?'':'s'}"><i style="left:${pc(lo)}%;width:max(4px,${(pc(hi)-pc(lo)).toFixed(1)}%)"></i><u style="left:${pc(md)}%"></u></div>
+      <div class="mk-pr-f"><span>${kwacha(lo)}–${kwacha(hi)}</span><span>${v.length} listing${v.length===1?'':'s'}</span></div></div>`}).join('');
+}
+function renderMarketMine(){
+  const box=query('#mkMine'),mine=MK.inactive;
+  box.innerHTML=mine.length?`<h3 class="mk-mine-h">Your sold and expired listings</h3>${mine.map(l=>`<div class="mk-mine"><span><b>${esc(l.product)}</b><small>${l.status==='sold'?'Sold':l.status==='hidden'?'Hidden after reports, waiting for review':'Expired'} · ${esc(qtyFmt(l.qty,l.unit))}</small></span><span class="toolbar">${l.status==='hidden'?'':`<button class="btn ghost sm" data-mk-relist="${l.id}">Relist</button>`}<button class="btn ghost sm" data-mk-rm="${l.id}">Remove</button></span></div>`).join('')}`:'';
+}
+const MK_REASON={scam:'Looks like a scam',wrong:'Wrong price or details',sold:'Already sold or gone',offensive:'Offensive or not farm related',other:'Something else'};
+MK.reports=[];
+function renderMarketReports(){
+  const box=query('#mkReports');if(!box)return;
+  if(!API.user||API.user.role!=='admin'||!MK.reports.length){box.innerHTML='';return}
+  box.innerHTML=`<h3 class="mk-mine-h">Reported listings <span class="mk-count">${MK.reports.length}</span></h3>${MK.reports.map(l=>{
+    const why=Object.entries(l.reports.reduce((a,r)=>(a[r.reason]=(a[r.reason]||0)+1,a),{})).map(([k,n])=>`${esc(MK_REASON[k]||k)}${n>1?' ×'+n:''}`).join(', ');
+    const notes=l.reports.filter(r=>r.note).map(r=>`<q>${esc(r.note)}</q> <small>${esc(r.by)}</small>`).join('<br>');
+    return `<div class="mk-mine mk-repq"><span><b>${esc(l.product)} · ${esc(l.seller)}</b><small>${l.status==='hidden'?'Hidden · ':''}${l.reports.length} report${l.reports.length===1?'':'s'}: ${why}</small>${notes?`<small class="mk-repnotes">${notes}</small>`:''}</span><span class="toolbar"><button class="btn ghost sm" data-mk-keep="${l.id}">Keep</button><button class="btn ghost sm" data-mk-rm="${l.id}">Take down</button></span></div>`}).join('')}`;
+}
+async function loadMarketReports(){
+  if(!API.user||API.user.role!=='admin'){MK.reports=[];return renderMarketReports()}
+  try{MK.reports=(await api('/api/market/reports')).items}catch(e){MK.reports=[]}
+  renderMarketReports();
+}
+async function loadMarket(){
+  loadMarketReports();
+  MK.loading=true;MK.error='';renderMarket();
+  try{const r=await api('/api/market');MK.items=r.listings;MK.inactive=r.mineInactive||[]}
+  catch(e){MK.error=e.message}
+  MK.loading=false;if(MK.pending){const id=MK.pending.l.id;MK.items=MK.items.filter(l=>l.id!==id);MK.inactive=MK.inactive.filter(l=>l.id!==id)}renderMarket();
+}
+query('#mkKind').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;MK.kind=b.dataset.k;renderMarket()});
+query('#mkCat').onchange=e=>{MK.cat=e.target.value;renderMarket()};
+let mkQT;query('#mkQ').addEventListener('input',e=>{clearTimeout(mkQT);mkQT=setTimeout(()=>{MK.q=e.target.value.trim();renderMarket()},150)});
+
+function mkCommitRm(){const p=MK.pending;if(!p)return;MK.pending=null;api('/api/market/'+p.l.id,{method:'DELETE'}).catch(err=>{toast('Could not remove '+p.l.product+': '+err.message);loadMarket()})}
+addEventListener('pagehide',()=>{if(MK.pending){fetch('/api/market/'+MK.pending.l.id,{method:'DELETE',keepalive:true,credentials:'same-origin',headers:{'X-Requested-With':'mbewu'}});MK.pending=null}});
+async function mkSetStatus(id,status,btn){
+  btn.disabled=true;
+  try{const r=await api('/api/market/'+id,{method:'PATCH',headers:J,body:JSON.stringify({status})});
+    if(status==='sold'){MK.items=MK.items.filter(l=>l.id!==id);MK.inactive.unshift(r.listing);renderMarket();
+      toast(`${r.listing.product} marked as sold`,{action:'Undo',ms:6000,onAction:()=>mkSetStatus(id,'active',{})})}
+    else{MK.inactive=MK.inactive.filter(l=>l.id!==id);MK.items=[r.listing,...MK.items.filter(l=>l.id!==id)];renderMarket();toast(`${r.listing.product} is listed again for 30 days`)}
+  }catch(e){toast(e.message);btn.disabled=false}
+}
+query('#v-market').addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+  if('mkNew' in d||t.id==='mkNew')return openListing();
+  if('mkSignin' in d)return openAuth('Sign in to see phone numbers and contact sellers.');
+  if('mkRetry' in d)return loadMarket();
+  if('mkClear' in d){MK.kind='';MK.cat='';MK.q='';query('#mkCat').value='';query('#mkQ').value='';return renderMarket()}
+  if(d.mkReport)return openReport(+d.mkReport);
+  if(d.mkKeep){t.disabled=true;return api('/api/market/'+d.mkKeep+'/dismiss',{method:'POST'}).then(r=>{toast(r.restored?'Listing kept and back on the board':'Reports cleared');loadMarket()}).catch(e=>{t.disabled=false;toast(e.message)})}
+  if(d.mkSold)return mkSetStatus(+d.mkSold,'sold',t);
+  if(d.mkRelist)return mkSetStatus(+d.mkRelist,'active',t);
+  if(d.mkRm){
+    MK.reports=MK.reports.filter(x=>x.id!==+d.mkRm);
+    const id=+d.mkRm,inA=MK.items.findIndex(l=>l.id===id),inI=MK.inactive.findIndex(l=>l.id===id),l=inA>=0?MK.items[inA]:MK.inactive[inI];
+    if(MK.pending)mkCommitRm();
+    if(!l){MK.pending&&mkCommitRm();MK.pending={l:{id,product:'Listing'}};renderMarket();return toast('Listing taken down',{action:'Undo',ms:6000,onAction:()=>{MK.pending=null;loadMarket()},onTimeout:mkCommitRm})}
+    if(inA>=0)MK.items.splice(inA,1);else MK.inactive.splice(inI,1);MK.pending={l};renderMarket();
+    toast(`${l.product} removed`,{action:'Undo',ms:6000,onAction:()=>{if(MK.pending&&MK.pending.l===l){MK.pending=null;(inA>=0?MK.items:MK.inactive).splice(Math.max(0,inA>=0?inA:inI),0,l);renderMarket();toast(`${l.product} restored`)}},onTimeout:mkCommitRm});
+  }
+});
+
+let mkRepId=null;
+function openReport(id){
+  if(!API.user){openAuth('Sign in to report a listing, so admins can follow up with you.');return}
+  const l=MK.items.find(x=>x.id===id);if(!l)return;mkRepId=id;
+  query('#mkRepWhat').textContent=`${l.product} · ${qtyFmt(l.qty,l.unit)} · ${l.location} · ${l.seller}`;
+  queryAll('#mkRepForm input[name=mkRepWhy]').forEach(r=>r.checked=false);query('#mkRepNote').value='';query('#mkRepErr').textContent='';
+  query('#mkRepDlg').showModal();
+}
+query('#mkRepForm').addEventListener('change',()=>query('#mkRepErr').textContent='');
+query('#mkRepCancel').onclick=()=>query('#mkRepDlg').close();
+query('#mkRepForm').addEventListener('submit',async e=>{
+  e.preventDefault();const why=query('#mkRepForm input[name=mkRepWhy]:checked');
+  if(!why){query('#mkRepErr').textContent='Choose a reason.';return}
+  const btn=query('#mkRepGo');btn.disabled=true;
+  try{const r=await api('/api/market/'+mkRepId+'/report',{method:'POST',headers:J,body:JSON.stringify({reason:why.value,note:query('#mkRepNote').value})});
+    query('#mkRepDlg').close();
+    if(r.hidden){MK.items=MK.items.filter(l=>l.id!==mkRepId);toast('Thanks. This listing is now hidden until an admin reviews it')}
+    else{const l=MK.items.find(x=>x.id===mkRepId);if(l)l.reported=true;toast('Thanks. An admin will review this listing')}
+    renderMarket();loadMarketReports();
+  }catch(err){query('#mkRepErr').textContent=err.message}finally{btn.disabled=false}
+});
+function mkSetFormKind(k){MK.fkind=k;queryAll('#mkFKind button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));
+  query('#mkFPriceL').textContent=k==='sell'?'Asking price per unit (K)':'Price you will pay per unit (K, optional)';query('#mkFPriceHint').hidden=k==='sell';
+  query('#mkTitle').textContent=k==='sell'?'Sell something':'Ask for something';query('#mkGo').textContent=k==='sell'?'Post listing':'Post request'}
+function openListing(){
+  if(!API.user){openAuth('Sign in to post on the marketplace, so buyers know who they are dealing with.');return}
+  query('#mkErr').textContent='';mkSetFormKind(MK.kind||'sell');
+  if(!query('#mkFLoc').value)query('#mkFLoc').value=API.loc.name&&API.loc.name!=='your location'?API.loc.name:'';
+  query('#mkDlg').showModal();query('#mkFProd').focus();
+}
+query('#mkFKind').addEventListener('click',e=>{const b=e.target.closest('button');if(b)mkSetFormKind(b.dataset.k)});
+query('#mkCancel').onclick=()=>query('#mkDlg').close();
+query('#mkForm').addEventListener('submit',async e=>{
+  e.preventDefault();const btn=query('#mkGo');btn.disabled=true;query('#mkErr').textContent='';
+  const v=id=>query('#'+id).value.trim();
+  try{
+    const r=await api('/api/market',{method:'POST',headers:J,body:JSON.stringify({kind:MK.fkind,category:v('mkFCat'),product:v('mkFProd'),qty:v('mkFQty'),unit:v('mkFUnit'),price:v('mkFPrice'),location:v('mkFLoc'),phone:v('mkFPhone'),notes:v('mkFNotes')})});
+    MK.items.unshift(r.listing);['mkFProd','mkFQty','mkFPrice','mkFNotes'].forEach(id=>query('#'+id).value='');
+    query('#mkDlg').close();if(MK.kind&&MK.kind!==r.listing.kind)MK.kind='';renderMarket();
+    query(`[data-mk="${r.listing.id}"]`)?.classList.add('flash');toast(r.listing.kind==='sell'?'Listing posted':'Request posted');
+  }catch(err){query('#mkErr').textContent=err.message}finally{btn.disabled=false}
+});
 
 /* ---------- 2 map ---------- */
 const MAP={W:800,H:500,m:1.5,pts:[],closed:false};
@@ -443,7 +648,9 @@ query('#upl').addEventListener('change',e=>{const f=e.target.files[0];if(!f)retu
   if(API.ai){e.target.value='';if(!API.user){openAuth('Sign in to analyse your own photos with the AI models. The sample leaves work without an account.');return}return liveDx(f)}
   const url=URL.createObjectURL(f),keys=Object.keys(DX),k=keys[(f.size+f.name.length)%keys.length];runDx(k,`<img src="${url}" alt="Your uploaded leaf photo">`,f.name+f.size)});
 query('#wxLoc').onclick=()=>{if(!navigator.geolocation){toast('Location is not available in this browser.');return}
-  navigator.geolocation.getCurrentPosition(p=>{API.loc={lat:+p.coords.latitude.toFixed(2),lon:+p.coords.longitude.toFixed(2),name:'your location'};loadWeather();toast('Forecast updated for your location')},()=>toast('Location permission was not granted. Showing Lusaka.'),{timeout:10000})};
+  const b=query('#wxLoc'),lab=b.innerHTML,done=()=>{b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=lab};
+  b.disabled=true;b.setAttribute('aria-busy','true');b.innerHTML='<span class="spin" aria-hidden="true"></span>Locating…';
+  navigator.geolocation.getCurrentPosition(async p=>{API.loc={lat:+p.coords.latitude.toFixed(2),lon:+p.coords.longitude.toFixed(2),name:'your location'};b.innerHTML='<span class="spin" aria-hidden="true"></span>Loading forecast…';await loadWeather();done();toast(API.wx?'Forecast updated for your location':'Could not load the forecast. Try again shortly.')},()=>{done();toast('Location permission was not granted. Showing Lusaka.')},{timeout:10000})};
 
 /* ---------- 4 plan ---------- */
 const CROPS={maize:{n:'Maize',kc0:.35,kc1:1.15,ymax:8,p:.55,tgt:[3,8,5,.5]},soy:{n:'Soybean',kc0:.4,kc1:1.1,ymax:3.2,p:.5,tgt:[1.5,3.5,2.5,.1]},gnut:{n:'Groundnut',kc0:.4,kc1:1.05,ymax:2.8,p:.5,tgt:[1,3,2,.1]},tom:{n:'Tomato',kc0:.6,kc1:1.15,ymax:45,p:.4,tgt:[15,50,30,1]}};
@@ -481,20 +688,21 @@ function updatePlan(){
   const lab=Array.from({length:30},(_,i)=>i+1),F=x=>1/(1+Math.exp(-(x-15)/5)),pot=lab.map(d=>+((F(d)-F(0))/(F(30)-F(0))*100).toFixed(1));
   if(typeof Chart==='undefined'){queryAll('.chartbox').forEach(x=>x.innerHTML='<p class="muted">Charts need the Chart.js library, which did not load. Check your connection.</p>');}
   else{
-    Chart.defaults.font.family=getComputedStyle(document.body).fontFamily;Chart.defaults.color=css('--muted');
-    const grid={color:css('--line')};
+    Chart.defaults.font.family=css('--fm')||'monospace';Chart.defaults.font.size=11;Chart.defaults.color=css('--muted');
+    Chart.defaults.plugins.legend.labels.usePointStyle=true;Chart.defaults.plugins.legend.labels.pointStyle='line';Chart.defaults.plugins.legend.labels.font={family:css('--fb'),size:12};Chart.defaults.plugins.legend.labels.color=css('--ink2');
+    const grid={color:css('--line')},tk={maxRotation:0,autoSkipPadding:12};
     charts.a&&charts.a.destroy();charts.b&&charts.b.destroy();
     charts.a=new Chart(query('#ch1'),{type:'line',data:{labels:lab,datasets:[
-      {label:'Potential',data:pot,borderColor:css('--muted'),borderDash:[6,4],pointRadius:0,borderWidth:2},
-      {label:'Rain only',data:a.idx,borderColor:css('--maize'),pointRadius:0,borderWidth:3},
-      {label:'Planned irrigation',data:b.idx,borderColor:css('--water'),pointRadius:0,borderWidth:3}]},
-      options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},scales:{x:{title:{display:true,text:'Day'},grid:{display:false}},y:{min:0,max:100,title:{display:true,text:'% of potential growth'},grid}},plugins:{legend:{position:'bottom'}}}});
+      {label:'Potential',data:pot,borderColor:css('--muted'),borderDash:[4,4],pointRadius:0,borderWidth:1.5},
+      {label:'Rain only',data:a.idx,borderColor:css('--ink2'),pointRadius:0,borderWidth:2},
+      {label:'Planned irrigation',data:b.idx,borderColor:css('--green'),pointRadius:0,borderWidth:2.5}]},
+      options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},scales:{x:{title:{display:true,text:'Day'},grid:{display:false},ticks:tk},y:{min:0,max:100,title:{display:true,text:'% of potential growth'},grid,border:{display:false}}},plugins:{legend:{position:'bottom',align:'start'}}}});
     charts.b=new Chart(query('#ch2'),{data:{labels:lab,datasets:[
-      {type:'bar',label:'Rain (mm)',data:a.rain,backgroundColor:css('--water'),stack:'w',yAxisID:'y'},
-      {type:'bar',label:'Irrigation (mm)',data:b.irr,backgroundColor:css('--green'),stack:'w',yAxisID:'y'},
-      {type:'line',label:'Soil moisture, rain only (%)',data:a.sw,borderColor:css('--maize'),pointRadius:0,borderWidth:2.5,yAxisID:'y1'},
-      {type:'line',label:'Soil moisture, planned (%)',data:b.sw,borderColor:css('--ink'),pointRadius:0,borderWidth:2.5,borderDash:[5,3],yAxisID:'y1'}]},
-      options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},scales:{x:{stacked:true,title:{display:true,text:'Day'},grid:{display:false}},y:{stacked:true,title:{display:true,text:'mm'},grid},y1:{position:'right',min:0,max:100,title:{display:true,text:'% full'},grid:{display:false}}},plugins:{legend:{position:'bottom'}}}});
+      {type:'bar',label:'Rain (mm)',data:a.rain,backgroundColor:css('--water'),borderRadius:2,pointStyle:'rect',stack:'w',yAxisID:'y'},
+      {type:'bar',label:'Irrigation (mm)',data:b.irr,backgroundColor:css('--green'),borderRadius:2,pointStyle:'rect',stack:'w',yAxisID:'y'},
+      {type:'line',label:'Soil moisture, rain only (%)',data:a.sw,borderColor:css('--ink2'),pointRadius:0,borderWidth:1.5,yAxisID:'y1'},
+      {type:'line',label:'Soil moisture, planned (%)',data:b.sw,borderColor:css('--green'),pointRadius:0,borderWidth:1.5,borderDash:[4,3],yAxisID:'y1'}]},
+      options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},scales:{x:{stacked:true,title:{display:true,text:'Day'},grid:{display:false},ticks:tk},y:{stacked:true,title:{display:true,text:'mm'},grid,border:{display:false}},y1:{position:'right',min:0,max:100,title:{display:true,text:'% full'},grid:{display:false},border:{display:false}}},plugins:{legend:{position:'bottom',align:'start'}}}});
   }
   const fert=+query('#nFert').value,f=Math.max(.5,Math.min(1.6,(+t.value/c.tgt[2])*fert));let tot={N:0,P:0,K:0,kg:0,bags:0};
   query('#nBody').innerHTML=SCHED[key].map(r=>{const p=PROD[r[2]],kg=Math.round(r[3]*f/5)*5,N=kg*p.N,Pp=kg*p.P,K=kg*p.K,bags=Math.ceil(kg*P.area/50);tot.N+=N;tot.P+=Pp;tot.K+=K;tot.kg+=kg;tot.bags+=bags;
@@ -593,7 +801,7 @@ function renderSec(){
 }
 function renderPacks(){
   const saved=PACKS.filter(p=>state.packs[p.id]).reduce((a,p)=>a+p.gb,0);
-  query('#packs').innerHTML=PACKS.map(p=>`<div class="pack" data-id="${p.id}"><div class="row"><div><b>${p.n}</b> <span class="muted small">· ${p.role}</span><div class="small muted">${p.q} · about ${p.gb} GB</div></div><div><span class="pill ${state.packs[p.id]?'ok':'warn'}"><i></i>${state.packs[p.id]?'Saved offline':'Not saved'}</span> <button class="btn sm ${state.packs[p.id]?'ghost':''}" data-act="${state.packs[p.id]?'rm':'add'}">${state.packs[p.id]?'Remove':'Save offline'}</button></div></div><div class="prog" hidden><i></i></div></div>`).join('')+`<p class="small" style="margin-top:10px"><b>${saved.toFixed(2)} GB</b> of models marked as saved (demo).</p>`;
+  query('#packs').innerHTML=PACKS.map(p=>`<div class="pack" data-id="${p.id}"><div class="row"><div><b>${p.n}</b> <span class="muted small">· ${p.role}</span><div class="small muted">${p.q} · about ${p.gb} GB</div></div><div><span class="pill ${state.packs[p.id]?'ok':'warn'}"><i></i>${state.packs[p.id]?'Saved offline':'Not saved'}</span> <button class="btn ghost sm" data-act="${state.packs[p.id]?'rm':'add'}">${state.packs[p.id]?'Remove':'Save offline'}</button></div></div><div class="prog" hidden><i></i></div></div>`).join('')+`<p class="small muted" style="margin-top:12px"><b style="color:var(--ink);font-family:var(--fm);font-weight:500">${saved.toFixed(2)} GB</b> of models marked as saved (demo)</p>`;
 }
 query('#packs').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;const row=b.closest('.pack'),id=row.dataset.id;
@@ -635,7 +843,7 @@ query('#authGo').onclick=async()=>{
     const body={email:query('#aEmail').value,password:query('#aPass').value};
     if(authMode==='up')Object.assign(body,{name:query('#aName').value,lang:query('#aLang').value,farmName:query('#aFarm').value,inviteCode:query('#aInvite').value});
     const r=await api(authMode==='in'?'/api/auth/login':'/api/auth/signup',{method:'POST',headers:J,body:JSON.stringify(body)});
-    const created=authMode==='up';query('#aPass').value='';query('#authDlg').close();await afterAuth(r);toast(created?'Account created. Welcome!':'Signed in');
+    const created=authMode==='up';query('#aPass').value='';query('#authDlg').close();await afterAuth(r);toast(created?'Account created':'Signed in');
   }catch(e){query('#authErr').textContent=e.message}finally{btn.disabled=false}
 };
 ['aEmail','aPass'].forEach(id=>query('#'+id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();query('#authGo').click()}}));
@@ -660,7 +868,13 @@ function renderAcct(){
   renderUsageMeters();loadHistory();
 }
 query('#histList').addEventListener('click',async e=>{const b=e.target.closest('[data-del]');if(!b)return;try{await api('/api/history/'+b.dataset.del,{method:'DELETE'});loadHistory()}catch(err){toast(err.message)}});
-query('#ftable').addEventListener('click',async e=>{const b=e.target.closest('[data-rm]');if(!b)return;try{await api('/api/fields/'+b.dataset.rm,{method:'DELETE'});state.fields=state.fields.filter(f=>String(f.id)!==b.dataset.rm);renderDash();toast('Field removed')}catch(err){toast(err.message)}});
+let pendingRm=null;
+function commitRm(){const p=pendingRm;if(!p)return;pendingRm=null;api('/api/fields/'+p.field.id,{method:'DELETE'}).catch(err=>{state.fields.splice(Math.min(p.idx,state.fields.length),0,p.field);renderDash();toast('Could not remove '+p.field.name+': '+err.message)})}
+query('#ftable').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(!b)return;
+  commitRm();const idx=state.fields.findIndex(f=>String(f.id)===b.dataset.rm);if(idx<0)return;
+  const field=state.fields[idx];state.fields.splice(idx,1);pendingRm={field,idx};renderDash();
+  toast(`${field.name} removed`,{action:'Undo',ms:6000,onAction:()=>{if(pendingRm&&pendingRm.field===field){pendingRm=null;state.fields.splice(Math.min(idx,state.fields.length),0,field);renderDash();toast(`${field.name} restored`)}},onTimeout:commitRm})});
+addEventListener('pagehide',()=>{if(pendingRm){fetch('/api/fields/'+pendingRm.field.id,{method:'DELETE',keepalive:true,credentials:'same-origin',headers:{'X-Requested-With':'mbewu'}});pendingRm=null}});
 query('#acSave').onclick=async()=>{try{const r=await api('/api/account',{method:'PATCH',headers:J,body:JSON.stringify({name:query('#acName').value,farmName:query('#acFarm').value,lang:query('#acLang').value})});await afterAuth(r);toast('Profile saved')}catch(e){toast(e.message)}};
 query('#acPw').onclick=async()=>{query('#acPwErr').textContent='';try{await api('/api/account/password',{method:'POST',headers:J,body:JSON.stringify({current:query('#acCur').value,next:query('#acNew').value})});query('#acCur').value=query('#acNew').value='';toast('Password changed. Other devices were signed out.')}catch(e){query('#acPwErr').textContent=e.message}};
 query('#acOut').onclick=async()=>{try{await api('/api/auth/logout',{method:'POST',headers:J,body:'{}'})}catch(e){}setUser(null);go('dash');toast('Signed out')};

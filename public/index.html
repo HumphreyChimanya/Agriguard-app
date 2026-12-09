@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Mbewu · Farm intelligence that works offline</title>
+<title>Agriguard · Farm intelligence that works offline</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Figtree:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -16,27 +16,38 @@
 <body>
 <div class="app">
   <aside class="side">
-    <div class="brand"><span class="mark" aria-hidden="true">M</span><span><b>Agriguard</b><span>Farm intelligence</span></span></div>
+    <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 4.5 5.5v6c0 4.6 3.2 8.6 7.5 10 4.3-1.4 7.5-5.4 7.5-10v-6z"/><path d="M12 17v-6.5M12 13c-2.3 0-3.6-1.4-3.6-3.6 2.3 0 3.6 1.3 3.6 3.6zM12 11.6c0-2.3 1.4-3.7 3.6-3.7 0 2.3-1.3 3.7-3.6 3.7z"/></svg></span><span><b>Agriguard</b><span>Farm intelligence</span></span></div>
+    <p class="nav-label">Menu</p>
     <nav id="nav" aria-label="Main"></nav>
-    <div class="side-foot">Sample farm near Lusaka.</div>
+    <div class="side-foot"><span class="farm-av" aria-hidden="true">SF</span><span><b>Sample farm</b><small>Near Lusaka · 4 fields</small></span></div>
   </aside>
   <main>
-  <div class="topbar"><span class="bm">Mbewu</span><button class="theme-toggle" id="themeBtn" aria-label="Toggle dark mode"><span id="themeIcon" aria-hidden="true">🌙</span><span id="themeLabel">Dark</span></button><button class="btn ghost sm" id="acctBtn">Sign in</button></div>
+  <div class="topbar"><span class="bm">Agriguard</span><button class="theme-toggle" id="themeBtn" aria-label="Toggle dark mode"><span id="themeIcon" aria-hidden="true"></span><span id="themeLabel">Dark</span></button><button class="btn ghost sm" id="acctBtn">Sign in</button></div>
 
   <!-- 1 OVERVIEW -->
   <section class="view" id="v-dash">
     <header class="vh"><h1>Farm overview</h1><p>Conditions, alerts and field status in one place. Figures are sample data until you connect your own sensors and weather feed.</p></header>
-    <div class="panel hero">
-      <h2>The rains set the calendar</h2>
-      <p class="muted small">Typical monthly rainfall for central Zambia (approximate) and the usual maize planting window.</p>
-      <div id="season" role="img" aria-label="Bar chart of typical monthly rainfall from October to April with the maize planting window from late November to late December highlighted"></div>
+    <div class="kpis" id="stats"></div>
+    <div class="dash-grid">
+      <div class="panel card-chart">
+        <div class="card-h"><div><h2>The rains set the calendar</h2><p class="muted small">Typical monthly rainfall for central Zambia (approximate) and the usual maize planting window.</p></div>
+          <div class="legend-mini"><span><i class="lg-rain"></i>Rainfall (mm)</span><span><i class="lg-plant"></i>Planting window</span></div></div>
+        <div id="season" role="img" aria-label="Bar chart of typical monthly rainfall from October to April with the maize planting window from late November to late December highlighted"></div>
+      </div>
+      <div class="panel card-wx">
+        <div class="card-h"><div><h2>Next five days</h2><p class="muted small" id="wxNote">Sample forecast, not live data.</p></div></div>
+        <div class="days" id="days"></div>
+        <div class="toolbar"><button class="btn ghost sm" id="wxLoc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Use my location</button></div>
+      </div>
+      <div class="panel card-fields" id="fieldsCard" tabindex="-1">
+        <div class="card-h"><div><h2>Fields</h2><p class="muted small">Area, moisture and soil-loss risk for each field.</p></div><button class="btn ghost sm" data-goto="map">Map a field</button></div>
+        <div class="tablewrap"><table class="ftable"><thead><tr><th>Field</th><th>Crop</th><th class="n">Area (ha)</th><th>Soil moisture</th><th>Erosion risk</th><th></th></tr></thead><tbody id="ftable"></tbody></table></div>
+      </div>
+      <div class="panel card-alerts">
+        <div class="card-h"><div><h2>Alerts</h2><p class="muted small" id="alertCount"></p></div></div>
+        <ul class="alerts" id="alerts"></ul>
+      </div>
     </div>
-    <div class="panel"><dl class="stats" id="stats"></dl></div>
-    <div class="grid2" style="margin-top:18px">
-      <div class="panel"><h2>Next five days</h2><p class="muted small" id="wxNote">Sample forecast, not live data.</p><div class="days" id="days"></div><div class="toolbar"><button class="btn ghost sm" id="wxLoc">Use my location</button></div></div>
-      <div class="panel"><h2>Alerts</h2><ul class="alerts" id="alerts"></ul></div>
-    </div>
-    <div class="panel"><h2>Fields</h2><div class="tablewrap"><table><thead><tr><th>Field</th><th>Crop</th><th class="n">Area (ha)</th><th class="n">Soil moisture</th><th>Erosion risk</th><th></th></tr></thead><tbody id="ftable"></tbody></table></div></div>
   </section>
 
   <!-- 2 MAP -->
@@ -83,6 +94,32 @@
     <div class="dealer-layout" style="margin-top:18px">
       <div class="panel"><h2>Partner map</h2><div id="dealerMap" class="dealer-map" role="application" aria-label="Map of nearby participating agrodealers"></div><p class="small muted" style="margin-top:10px">Map tile provider credit shown in the map's bottom-right corner. Markers are approximate directory locations; open directions for the exact route.</p></div>
       <div class="panel"><h2>Available partners</h2><div id="dealerList" class="dealer-list" aria-live="polite"><p class="muted">Loading partner directory...</p></div></div>
+    </div>
+  </section>
+
+  <!-- MARKETPLACE -->
+  <section class="view" id="v-market" hidden>
+    <header class="vh"><h1>Marketplace</h1><p>Buy and sell crops, seed, fertiliser and equipment with farmers near you. You agree the price, payment and collection directly with the other person. Agriguard does not take payments.</p></header>
+    <div class="mk-layout">
+      <div class="panel">
+        <div class="mk-bar">
+          <div class="langs" id="mkKind" role="group" aria-label="Listing type"><button data-k="" aria-pressed="true">All</button><button data-k="sell" aria-pressed="false">For sale</button><button data-k="buy" aria-pressed="false">Wanted</button></div>
+          <button class="btn" id="mkNew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Post a listing</button>
+        </div>
+        <div class="mk-filters">
+          <input type="search" id="mkQ" placeholder="Search" aria-label="Search by product, place or note" autocomplete="off">
+          <select id="mkCat" aria-label="Category"><option value="">All categories</option><option value="produce">Produce</option><option value="inputs">Seed and inputs</option><option value="equipment">Equipment</option><option value="livestock">Livestock</option></select>
+        </div>
+        <div id="mkList" class="mk-list" aria-live="polite"><p class="muted">Loading listings…</p></div>
+      </div>
+      <aside class="panel mk-side">
+        <h2>Prices on the board</h2>
+        <p class="small muted">Asking price per kg across active sale listings. The bar shows the spread, the tick the median.</p>
+        <div id="mkPrices"></div>
+        <div id="mkReports"></div>
+        <div id="mkMine"></div>
+        <p class="note small">Meet in a public place, check produce before you pay, and never send money to someone you have not met.</p>
+      </aside>
     </div>
   </section>
 
@@ -145,18 +182,16 @@
   <!-- 6 SECURITY -->
   <section class="view" id="v-sec" hidden>
     <header class="vh"><h1>Security and model settings</h1><p>Transport and storage status, who can do what, and which models are saved on this device for use without signal.</p></header>
-    <div class="grid2">
-      <div class="panel"><h2>Transport and storage</h2>
+    <div class="panel"><h2>Transport and storage</h2>
         <ul class="kv" id="secList"></ul>
         <div class="toolbar"><button class="btn" id="aesBtn">Run encryption self-test</button></div>
         <p class="small muted" id="aesOut" aria-live="polite" style="margin-top:10px"></p>
         <p class="note">The HTTPS line is read from your browser. TLS 1.3 and AES-256 at rest describe a target deployment and cannot be verified from this page. The self-test runs AES-256-GCM in your browser.</p>
       </div>
-      <div class="panel"><h2>Access control (RBAC)</h2>
+    <div class="panel"><h2>Access control (RBAC)</h2>
         <div class="tablewrap"><table class="rbac"><thead id="rbacHead"></thead><tbody id="rbacBody"></tbody></table></div>
         <p class="small muted" style="margin-top:10px">This grid is a planning tool and saves only in this browser. On the server, roles currently change daily AI limits (extension officer 3 times, admin 5 times). An administrator sets roles from the command line.</p>
       </div>
-    </div>
     <div class="panel"><h2>Offline model packs</h2>
       <p class="muted small">Quantized models let advice work without signal. <span id="storeEst"></span></p>
       <div id="packs"></div>
@@ -269,6 +304,42 @@
   <div class="toolbar"><button class="btn" id="authGo">Sign in</button><button class="btn ghost" id="authCancel">Continue without an account</button></div>
   <p class="small muted" style="margin-top:12px">Without an account you can still use the sample leaves, the field map, the planner and built-in answers.</p>
 </div></dialog>
+<dialog id="mkDlg" class="dlg-wide" aria-labelledby="mkTitle"><form class="dlg" id="mkForm" novalidate>
+  <h2 id="mkTitle">Post a listing</h2>
+  <p class="muted small">Listings stay up for 30 days. Your phone number is shown only to signed-in users.</p>
+  <div class="langs" id="mkFKind" role="group" aria-label="Listing type"><button type="button" data-k="sell" aria-pressed="true">I'm selling</button><button type="button" data-k="buy" aria-pressed="false">I want to buy</button></div>
+  <div class="mk-row">
+    <div><label for="mkFCat">Category</label><select id="mkFCat"><option value="produce">Produce</option><option value="inputs">Seed and inputs</option><option value="equipment">Equipment</option><option value="livestock">Livestock</option></select></div>
+    <div><label for="mkFProd">Product</label><input type="text" id="mkFProd" list="mkProducts" maxlength="60" placeholder="Maize"></div>
+  </div>
+  <datalist id="mkProducts"><option value="Maize"><option value="Soybean"><option value="Groundnuts"><option value="Sunflower"><option value="Beans"><option value="Cassava"><option value="Sweet potato"><option value="Tomatoes"><option value="Maize seed"><option value="D-Compound fertiliser"><option value="Urea"><option value="Knapsack sprayer"><option value="Goats"><option value="Village chickens"></datalist>
+  <div class="mk-row">
+    <div><label for="mkFQty">Quantity</label><input type="number" id="mkFQty" min="0" step="any" inputmode="decimal"></div>
+    <div><label for="mkFUnit">Unit</label><select id="mkFUnit"><option>kg</option><option selected>50 kg bag</option><option>90 kg bag</option><option>tonne</option><option>crate</option><option>litre</option><option>head</option><option>item</option></select></div>
+  </div>
+  <label for="mkFPrice" id="mkFPriceL">Price per unit (K)</label><input type="number" id="mkFPrice" min="0" step="any" inputmode="decimal">
+  <p class="small muted" id="mkFPriceHint" hidden>Leave blank to ask sellers for offers.</p>
+  <label for="mkFLoc">Town or district</label><input type="text" id="mkFLoc" maxlength="80" placeholder="Chongwe">
+  <label for="mkFPhone">Phone or WhatsApp</label><input type="tel" id="mkFPhone" maxlength="20" autocomplete="tel" placeholder="+260 97 123 4567">
+  <label for="mkFNotes">Notes (optional)</label><textarea id="mkFNotes" rows="3" maxlength="400" placeholder="Grade, moisture, collection days"></textarea>
+  <p class="err" id="mkErr" role="alert"></p>
+  <div class="toolbar"><button class="btn" id="mkGo" type="submit">Post listing</button><button class="btn ghost" type="button" id="mkCancel">Cancel</button></div>
+</form></dialog>
+<dialog id="mkRepDlg" aria-labelledby="mkRepTitle"><form class="dlg" id="mkRepForm" novalidate>
+  <h2 id="mkRepTitle">Report this listing</h2>
+  <p class="muted small" id="mkRepWhat"></p>
+  <fieldset class="mk-why"><legend>What is wrong with it?</legend>
+    <label><input type="radio" name="mkRepWhy" value="scam">Looks like a scam</label>
+    <label><input type="radio" name="mkRepWhy" value="wrong">Wrong price or details</label>
+    <label><input type="radio" name="mkRepWhy" value="sold">Already sold or gone</label>
+    <label><input type="radio" name="mkRepWhy" value="offensive">Offensive or not farm related</label>
+    <label><input type="radio" name="mkRepWhy" value="other">Something else</label>
+  </fieldset>
+  <label for="mkRepNote">Details for the admin (optional)</label><textarea id="mkRepNote" rows="2" maxlength="300" placeholder="Asked me to pay before meeting"></textarea>
+  <p class="small muted">The seller is not told who reported them. Listings reported by three people are hidden until an admin checks them.</p>
+  <p class="err" id="mkRepErr" role="alert"></p>
+  <div class="toolbar"><button class="btn" id="mkRepGo" type="submit">Send report</button><button class="btn ghost" type="button" id="mkRepCancel">Cancel</button></div>
+</form></dialog>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="/js/app.js" defer></script>

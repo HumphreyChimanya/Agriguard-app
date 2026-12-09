@@ -298,6 +298,116 @@ app.delete('/api/history/:id', requireAuth, h(async (req, res) => {
   res.status(r.changes ? 200 : 404).json(r.changes ? { ok: true } : { error: 'Not found.' });
 }));
 
+/* ---------- marketplace ---------- */
+// Farmers post produce, inputs or equipment for sale, or say what they want to buy.
+// Buyers and sellers arrange payment and delivery between themselves; the app takes no payment.
+const MARKET = {
+  kinds: ['sell', 'buy'],
+  categories: ['produce', 'inputs', 'equipment', 'livestock'],
+  units: ['kg', '50 kg bag', '90 kg bag', 'tonne', 'crate', 'litre', 'head', 'item'],
+  ttlDays: 30,
+  maxActive: 20,
+  reportReasons: { scam: 'Looks like a scam', wrong: 'Wrong price or details', sold: 'Already sold or gone', offensive: 'Offensive or not farm related', other: 'Something else' },
+  hideAfterReports: 3, // distinct reporters before a listing is hidden pending admin review
+};
+const marketLimit = rateLimit({ windowMs: 60 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many new listings from this network. Try again later.' } });
+const PHONE_RE = /^\+?[0-9 ()-]{7,20}$/;
+// Contact numbers are only sent to signed-in users, so the board can't be scraped anonymously.
+const listingOut = (l, user) => ({
+  id: l.id, kind: l.kind, category: l.category, product: l.product, qty: l.qty, unit: l.unit, price: l.price,
+  location: l.location, notes: l.notes, status: l.status, createdAt: l.created_at, expiresAt: Number(l.expires_at),
+  seller: l.seller_name || 'Farmer', sellerRole: l.seller_role || 'farmer',
+  phone: user ? l.phone : null, mine: Boolean(user && user.id === l.user_id),
+  reported: Boolean(user && user.reportedIds?.has(l.id)),
+});
+const reportedBy = async (user) => {
+  if (user) user.reportedIds = new Set((await db.prepare('SELECT listing_id FROM listing_reports WHERE user_id=?').all(user.id)).map((r) => r.listing_id));
+};
+const LISTING_SQL = 'SELECT l.*, u.name AS seller_name, u.role AS seller_role FROM listings l JOIN users u ON u.id=l.user_id';
+
+app.get('/api/market', weatherLimit, h(async (req, res) => {
+  const where = ['l.status=?', 'l.expires_at>?'], vals = ['active', Date.now()];
+  if (MARKET.kinds.includes(req.query.kind)) { where.push('l.kind=?'); vals.push(req.query.kind); }
+  if (MARKET.categories.includes(req.query.category)) { where.push('l.category=?'); vals.push(req.query.category); }
+  const q = cleanStr(req.query.q, 60);
+  if (q) { where.push('(l.product ILIKE ? OR l.location ILIKE ? OR l.notes ILIKE ?)'); const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`; vals.push(like, like, like); }
+  const rows = await db.prepare(`${LISTING_SQL} WHERE ${where.join(' AND ')} ORDER BY l.id DESC LIMIT 200`).all(...vals);
+  await reportedBy(req.user);
+  // Your own sold or expired listings stay visible to you so you can relist or remove them.
+  const mine = req.user ? await db.prepare(`${LISTING_SQL} WHERE l.user_id=? AND (l.status<>'active' OR l.expires_at<=?) ORDER BY l.id DESC LIMIT 50`).all(req.user.id, Date.now()) : [];
+  res.json({ listings: rows.map((l) => listingOut(l, req.user)), mineInactive: mine.map((l) => listingOut(l, req.user)), options: MARKET });
+}));
+
+app.post('/api/market', requireAuth, marketLimit, h(async (req, res) => {
+  const b = req.body || {};
+  const kind = MARKET.kinds.includes(b.kind) ? b.kind : null, category = MARKET.categories.includes(b.category) ? b.category : null;
+  const unit = MARKET.units.includes(b.unit) ? b.unit : null;
+  const product = cleanStr(b.product, 60), location = cleanStr(b.location, 80), notes = cleanStr(b.notes, 400), phone = cleanStr(b.phone, 20);
+  const qty = Number(b.qty), price = b.price === '' || b.price == null ? null : Number(b.price);
+  if (!kind || !category || !unit) throw new HttpError(400, 'Choose whether you are selling or buying, a category and a unit.');
+  if (!product) throw new HttpError(400, 'Say what you are selling or looking for.');
+  if (!Number.isFinite(qty) || qty <= 0 || qty > 1e6) throw new HttpError(400, 'Enter a quantity above zero.');
+  if (price !== null && (!Number.isFinite(price) || price <= 0 || price > 1e8)) throw new HttpError(400, 'Enter a price above zero, or leave it blank to negotiate.');
+  if (kind === 'sell' && price === null) throw new HttpError(400, 'Add an asking price per unit.');
+  if (!location) throw new HttpError(400, 'Add a town or district so buyers know where to collect.');
+  if (!PHONE_RE.test(phone)) throw new HttpError(400, 'Enter a phone number buyers can call or WhatsApp, for example +260 97 123 4567.');
+  const active = await db.prepare("SELECT COUNT(*)::int c FROM listings WHERE user_id=? AND status='active' AND expires_at>?").get(req.user.id, Date.now());
+  if (active.c >= MARKET.maxActive) throw new HttpError(400, `You can have up to ${MARKET.maxActive} active listings. Mark some as sold first.`);
+  const id = (await db.prepare('INSERT INTO listings(user_id,kind,category,product,qty,unit,price,location,phone,notes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
+    .run(req.user.id, kind, category, product, Math.round(qty * 100) / 100, unit, price === null ? null : Math.round(price * 100) / 100,
+      location, phone, notes, now(), Date.now() + MARKET.ttlDays * 86_400_000)).lastInsertRowid;
+  res.status(201).json({ listing: listingOut(await db.prepare(`${LISTING_SQL} WHERE l.id=?`).get(id), req.user) });
+}));
+
+app.patch('/api/market/:id', requireAuth, h(async (req, res) => {
+  const l = await db.prepare('SELECT * FROM listings WHERE id=? AND user_id=?').get(Number(req.params.id), req.user.id);
+  if (!l) throw new HttpError(404, 'Listing not found.');
+  const status = req.body?.status;
+  if (l.status === 'hidden' && status === 'active') throw new HttpError(403, 'This listing was hidden after reports from other users. An admin will review it.');
+  if (status === 'sold') await db.prepare("UPDATE listings SET status='sold' WHERE id=?").run(l.id);
+  else if (status === 'active') await db.prepare("UPDATE listings SET status='active', expires_at=? WHERE id=?").run(Date.now() + MARKET.ttlDays * 86_400_000, l.id);
+  else throw new HttpError(400, 'Status must be sold or active.');
+  res.json({ listing: listingOut(await db.prepare(`${LISTING_SQL} WHERE l.id=?`).get(l.id), req.user) });
+}));
+
+// Any signed-in user can report someone else's listing once. Enough distinct reports hide it until an admin reviews it.
+app.post('/api/market/:id/report', requireAuth, marketLimit, h(async (req, res) => {
+  const l = await db.prepare('SELECT * FROM listings WHERE id=?').get(Number(req.params.id));
+  if (!l) throw new HttpError(404, 'Listing not found.');
+  if (l.user_id === req.user.id) throw new HttpError(400, 'You cannot report your own listing. Mark it as sold or remove it instead.');
+  const reason = MARKET.reportReasons[req.body?.reason] ? req.body.reason : null;
+  if (!reason) throw new HttpError(400, 'Choose a reason for the report.');
+  await db.prepare('INSERT INTO listing_reports(listing_id,user_id,reason,note,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING')
+    .run(l.id, req.user.id, reason, cleanStr(req.body?.note, 300), now());
+  const n = (await db.prepare('SELECT COUNT(*)::int c FROM listing_reports WHERE listing_id=?').get(l.id)).c;
+  const hidden = n >= MARKET.hideAfterReports && l.status === 'active';
+  if (hidden) await db.prepare("UPDATE listings SET status='hidden' WHERE id=?").run(l.id);
+  res.json({ ok: true, hidden });
+}));
+
+const requireAdmin = (req, res, next) => (req.user?.role === 'admin' ? next() : res.status(403).json({ error: 'Admins only.' }));
+app.get('/api/market/reports', requireAuth, requireAdmin, h(async (req, res) => {
+  const rows = await db.prepare(`${LISTING_SQL} WHERE l.id IN (SELECT listing_id FROM listing_reports) ORDER BY l.id DESC LIMIT 100`).all();
+  const reps = await db.prepare('SELECT r.listing_id, r.reason, r.note, r.created_at, u.name FROM listing_reports r JOIN users u ON u.id=r.user_id ORDER BY r.created_at').all();
+  res.json({ items: rows.map((l) => ({ ...listingOut(l, req.user), reports: reps.filter((r) => r.listing_id === l.id).map((r) => ({ reason: r.reason, note: r.note, by: r.name, at: r.created_at })) })) });
+}));
+// Admin keeps a reported listing: clears its reports and puts it back on the board if it was hidden.
+app.post('/api/market/:id/dismiss', requireAuth, requireAdmin, h(async (req, res) => {
+  const id = Number(req.params.id);
+  await db.prepare('DELETE FROM listing_reports WHERE listing_id=?').run(id);
+  const r = await db.prepare("UPDATE listings SET status='active' WHERE id=? AND status='hidden'").run(id);
+  res.json({ ok: true, restored: Boolean(r.changes) });
+}));
+
+// Owners remove their own listings; admins can take down any listing.
+app.delete('/api/market/:id', requireAuth, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const r = req.user.role === 'admin'
+    ? await db.prepare('DELETE FROM listings WHERE id=?').run(id)
+    : await db.prepare('DELETE FROM listings WHERE id=? AND user_id=?').run(id, req.user.id);
+  res.status(r.changes ? 200 : 404).json(r.changes ? { ok: true } : { error: 'Listing not found.' });
+}));
+
 /* ---------- weather (Open-Meteo, no key needed; free tier is for non-commercial use) ---------- */
 const WMO = (c) => {
   if (c === 0) return 'Clear';
