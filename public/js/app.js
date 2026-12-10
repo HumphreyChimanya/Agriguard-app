@@ -67,6 +67,7 @@ async function afterAuth(r){
   if(!query('#v-drone').hidden)renderDrone();
   if(!query('#v-acct').hidden)renderAcct();
   if(!query('#v-market').hidden)loadMarket();
+  if(MK.resume){const x=MK.resume;MK.resume=null;if(query('#v-market').hidden)go('market');x==='post'?openListing():openReport(x)}
 }
 function setUser(u){
   if(u)return;
@@ -236,14 +237,23 @@ query('#dealerList').addEventListener('click',e=>{const card=e.target.closest('[
 query('#dealerLocate').onclick=()=>{if(!navigator.geolocation){toast('Location is not available in this browser.');return}navigator.geolocation.getCurrentPosition(p=>{API.loc={lat:+p.coords.latitude.toFixed(4),lon:+p.coords.longitude.toFixed(4),name:'your location'};loadDealers();toast('Partner search updated for your location')},()=>toast('Location permission was not granted. Showing Lusaka.'),{timeout:10000})};
 
 /* ---------- marketplace ---------- */
-const MK={items:[],inactive:[],kind:'',cat:'',q:'',loading:false,error:'',pending:null,fkind:'sell'};
+const MK={items:[],inactive:[],kind:'',cat:'',q:'',loading:false,error:'',pending:null,fkind:'sell',resume:null};
+// Shown only while nobody has posted, so a first visitor can see what the board is for. Never contactable.
+const MK_EXAMPLES=[
+  {id:-1,kind:'sell',category:'produce',product:'Maize',qty:120,unit:'50 kg bag',price:285,location:'Chongwe',notes:'White maize, dried and bagged. Collect from the farm.'},
+  {id:-2,kind:'sell',category:'produce',product:'Soybean',qty:2,unit:'tonne',price:10500,location:'Mumbwa',notes:'Clean, ready for collection.'},
+  {id:-3,kind:'buy',category:'inputs',product:'D-Compound fertiliser',qty:10,unit:'50 kg bag',price:null,location:'Kafue',notes:'Needed before planting.'},
+  {id:-4,kind:'sell',category:'equipment',product:'Knapsack sprayer',qty:1,unit:'item',price:650,location:'Lusaka',notes:'16 litre, used one season.'},
+].map(l=>({...l,example:true,seller:'Example',createdAt:new Date().toISOString()}));
+const mkSource=()=>MK.items.length?MK.items:MK_EXAMPLES;
 const MK_CAT={produce:'Produce',inputs:'Seed and inputs',equipment:'Equipment',livestock:'Livestock'};
 const MK_KG={kg:1,'50 kg bag':50,'90 kg bag':90,tonne:1000};
 const kwacha=n=>'K\u202f'+(n>=100?Math.round(n).toLocaleString('en-GB'):n.toLocaleString('en-GB',{maximumFractionDigits:2}));
 const qtyFmt=(q,u)=>`${q.toLocaleString('en-GB',{maximumFractionDigits:2})}${/^\d/.test(u)?' ×':''} ${q===1||u==='kg'||u==='head'?u:u+'s'}`;
 function ago(iso){const d=(Date.now()-new Date(iso))/864e5;return d<1/24?'just now':d<1?`${Math.round(d*24)} h ago`:d<2?'yesterday':`${Math.floor(d)} days ago`}
-function mkFiltered(){const q=MK.q.toLowerCase();return MK.items.filter(l=>(!MK.kind||l.kind===MK.kind)&&(!MK.cat||l.category===MK.cat)&&(!q||(l.product+' '+l.location+' '+l.notes).toLowerCase().includes(q)))}
+function mkFiltered(){const q=MK.q.toLowerCase();return(MK.kind==='mine'?MK.items:mkSource()).filter(l=>(!MK.kind||(MK.kind==='mine'?l.mine:l.kind===MK.kind))&&(!MK.cat||l.category===MK.cat)&&(!q||(l.product+' '+l.location+' '+l.notes).toLowerCase().includes(q)))}
 function mkContact(l){
+  if(l.example)return '';
   if(l.mine)return `<button class="btn ghost sm" data-mk-sold="${l.id}">Mark as sold</button><button class="btn ghost sm" data-mk-rm="${l.id}">Remove</button>`;
   if(!API.user)return `<button class="btn ghost sm" data-mk-signin>Sign in to see contact</button>`;
   const tel=String(l.phone||'').replace(/[^\d+]/g,''),wa=tel.replace(/\D/g,'').replace(/^0/,'260');
@@ -252,13 +262,13 @@ function mkContact(l){
 }
 function mkRow(l){
   const price=l.price!=null?`<b class="mk-price">${kwacha(l.price)}</b><small>per ${esc(l.unit)}</small>`:`<b class="mk-price open">Open to offers</b>`;
-  const report=l.mine||API.user?.role==='admin'?'':l.reported?`<span class="mk-rep done">Reported</span>`:`<button class="mk-rep" data-mk-report="${l.id}" aria-label="Report ${esc(l.product)} listing">Report</button>`;
-  const who=l.mine?'You':esc(l.seller)+(l.sellerRole==='extension_officer'?' · extension officer':'');
-  return `<article class="mk-item" data-mk="${l.id}">
+  const report=l.example||l.mine||API.user?.role==='admin'?'':l.reported?`<span class="mk-rep done">Reported</span>`:`<button class="mk-rep" data-mk-report="${l.id}" aria-label="Report ${esc(l.product)} listing">Report</button>`;
+  const who=l.example?'':l.mine?'You':esc(l.seller)+(l.sellerRole==='extension_officer'?' · extension officer':'');
+  return `<article class="mk-item${l.example?' mk-ex':''}" data-mk="${l.id}">
     <div class="mk-main">
-      <p class="mk-k ${l.kind}">${l.kind==='sell'?'For sale':'Wanted'} · ${esc(MK_CAT[l.category]||l.category)}</p>
+      <p class="mk-k ${l.kind}">${l.kind==='sell'?'For sale':'Wanted'} · ${esc(MK_CAT[l.category]||l.category)}${l.example?'<span class="mk-extag">Example</span>':''}</p>
       <h3>${esc(l.product)}</h3>
-      <p class="mk-meta">${esc(qtyFmt(l.qty,l.unit))} · ${esc(l.location)} · ${who} · ${ago(l.createdAt)}</p>
+      <p class="mk-meta">${esc(qtyFmt(l.qty,l.unit))} · ${esc(l.location)}${l.example?'':` · ${who} · ${ago(l.createdAt)}`}</p>
       ${l.notes?`<p class="mk-notes">${esc(l.notes)}</p>`:''}
       <div class="toolbar">${mkContact(l)}</div>
     </div>
@@ -266,13 +276,18 @@ function mkRow(l){
   </article>`;
 }
 function renderMarket(){
+  if(MK.kind==='mine'&&!API.user)MK.kind='';
+  query('#mkKind [data-k=mine]').hidden=!API.user;
   queryAll('#mkKind button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===MK.kind));
   const list=query('#mkList');list.setAttribute('aria-busy',MK.loading);
   if(MK.loading&&!MK.items.length)list.innerHTML='<p class="muted">Loading listings…</p>';
   else if(MK.error)list.innerHTML=`<div class="dealer-empty">Could not load the marketplace. ${esc(MK.error)} <button class="btn ghost sm" data-mk-retry style="margin-left:8px">Try again</button></div>`;
   else{
-    const rows=mkFiltered();
-    list.innerHTML=rows.length?rows.map(mkRow).join(''):MK.items.length
+    const rows=mkFiltered(),ex=!MK.items.length&&MK.kind!=='mine';
+    const intro=ex?`<div class="mk-intro"><div><b>Nobody has listed anything yet</b><span>These examples show what listings look like. Have something to sell? List it and buyers nearby can call you.</span></div><button class="btn" data-mk-new>List your product</button></div>`:'';
+    list.innerHTML=MK.kind==='mine'&&!rows.length&&!MK.q&&!MK.cat
+      ?`<div class="empty"><b>You have not listed anything yet</b><span class="muted small">List what you have to sell, or ask for what you need.</span><button class="btn" data-mk-new>List your product</button></div>`
+      :rows.length?intro+rows.map(mkRow).join(''):mkSource().length
       ?`<div class="empty"><b>No listings match</b><span class="muted small">Try another word or category.</span><button class="btn ghost sm" data-mk-clear>Clear filters</button></div>`
       :`<div class="empty"><b>No listings yet</b><span class="muted small">Post what you have to sell or what you need, and nearby farmers can call you.</span><button class="btn" data-mk-new>Post the first listing</button></div>`;
   }
@@ -352,7 +367,7 @@ query('#v-market').addEventListener('click',e=>{
 
 let mkRepId=null;
 function openReport(id){
-  if(!API.user){openAuth('Sign in to report a listing, so admins can follow up with you.');return}
+  if(!API.user){MK.resume=id;openAuth('Sign in to report a listing, so admins can follow up with you.');return}
   const l=MK.items.find(x=>x.id===id);if(!l)return;mkRepId=id;
   query('#mkRepWhat').textContent=`${l.product} · ${qtyFmt(l.qty,l.unit)} · ${l.location} · ${l.seller}`;
   queryAll('#mkRepForm input[name=mkRepWhy]').forEach(r=>r.checked=false);query('#mkRepNote').value='';query('#mkRepErr').textContent='';
@@ -375,8 +390,8 @@ function mkSetFormKind(k){MK.fkind=k;queryAll('#mkFKind button').forEach(b=>b.se
   query('#mkFPriceL').textContent=k==='sell'?'Asking price per unit (K)':'Price you will pay per unit (K, optional)';query('#mkFPriceHint').hidden=k==='sell';
   query('#mkTitle').textContent=k==='sell'?'Sell something':'Ask for something';query('#mkGo').textContent=k==='sell'?'Post listing':'Post request'}
 function openListing(){
-  if(!API.user){openAuth('Sign in to post on the marketplace, so buyers know who they are dealing with.');return}
-  query('#mkErr').textContent='';mkSetFormKind(MK.kind||'sell');
+  if(!API.user){MK.resume='post';openAuth('Sign in or create a free account to list your product. Buyers see your name and number, so they know who they are dealing with.');return}
+  query('#mkErr').textContent='';mkSetFormKind(MK.kind==='buy'?'buy':'sell');
   if(!query('#mkFLoc').value)query('#mkFLoc').value=API.loc.name&&API.loc.name!=='your location'?API.loc.name:'';
   query('#mkDlg').showModal();query('#mkFProd').focus();
 }
@@ -388,7 +403,7 @@ query('#mkForm').addEventListener('submit',async e=>{
   try{
     const r=await api('/api/market',{method:'POST',headers:J,body:JSON.stringify({kind:MK.fkind,category:v('mkFCat'),product:v('mkFProd'),qty:v('mkFQty'),unit:v('mkFUnit'),price:v('mkFPrice'),location:v('mkFLoc'),phone:v('mkFPhone'),notes:v('mkFNotes')})});
     MK.items.unshift(r.listing);['mkFProd','mkFQty','mkFPrice','mkFNotes'].forEach(id=>query('#'+id).value='');
-    query('#mkDlg').close();if(MK.kind&&MK.kind!==r.listing.kind)MK.kind='';renderMarket();
+    query('#mkDlg').close();if(MK.kind&&MK.kind!=='mine'&&MK.kind!==r.listing.kind)MK.kind='';renderMarket();
     query(`[data-mk="${r.listing.id}"]`)?.classList.add('flash');toast(r.listing.kind==='sell'?'Listing posted':'Request posted');
   }catch(err){query('#mkErr').textContent=err.message}finally{btn.disabled=false}
 });
@@ -834,6 +849,7 @@ function openAuth(why,mode='in'){
   const d=query('#authDlg');if(!d.open)d.showModal();
 }
 query('#tabIn').onclick=()=>setAuthMode('in');query('#tabUp').onclick=()=>setAuthMode('up');
+query('#authDlg').addEventListener('close',()=>{if(!API.user)MK.resume=null});
 query('#authCancel').onclick=()=>query('#authDlg').close();
 query('#acctBtn').onclick=()=>API.user?go('acct'):openAuth('');
 query('#acSignIn').onclick=()=>openAuth('');
