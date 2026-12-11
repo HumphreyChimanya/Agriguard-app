@@ -1,4 +1,4 @@
-# Mbewu: accounts, live weather, AI and drone imagery
+# AGRIGUARD: accounts, live weather, AI and drone imagery
 
 Node server that serves the Mbewu front end and adds:
 
